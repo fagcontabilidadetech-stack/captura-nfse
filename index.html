@@ -43,6 +43,11 @@
   #login input{width:100%;margin-bottom:10px}
   .oculto{display:none!important}
   body:not(.master) .so-master{display:none!important}
+  body:not(.perm-clientes) .so-clientes{display:none!important}
+  body:not(.perm-buscar) .so-buscar{display:none!important}
+  body:not(.perm-notas) .so-notas{display:none!important}
+  .perms{display:flex;gap:10px;flex-wrap:wrap}
+  .perms label{display:flex;gap:4px;align-items:center;font-size:12px;color:var(--tx);white-space:nowrap}
   .barra{height:8px;background:#e6ebf0;border-radius:6px;overflow:hidden;margin-top:8px}
   .barra div{height:100%;background:var(--ok);width:0;transition:width .3s}
   .aviso{font-size:13px;padding:10px 12px;border-radius:8px;background:#eef3f8;color:var(--pri);margin-bottom:12px}
@@ -86,7 +91,7 @@
   <button data-aba="buscar" class="ativo">Buscar</button>
   <button data-aba="notas">Notas</button>
   <button data-aba="clientes">Clientes</button>
-  <button data-aba="certificados" class="so-master">Certificados</button>
+  <button data-aba="certificados">Certificados</button>
   <button data-aba="historico">Histórico</button>
   <button data-aba="usuarios" class="so-master">Usuários</button>
 </nav>
@@ -133,8 +138,8 @@
         <option value="ERRO">Com erro</option><option value="NUNCA">Nunca consultado</option>
       </select>
       <span class="espaco"></span>
-      <button class="btn sec so-master" onclick="baixarModelo()">Baixar modelo da planilha</button>
-      <label class="btn sec so-master" style="display:inline-block">Importar planilha
+      <button class="btn sec so-clientes" onclick="baixarModelo()">Baixar modelo da planilha</button>
+      <label class="btn sec so-clientes" style="display:inline-block">Importar planilha
         <input type="file" accept=".xlsx,.xls,.csv" class="oculto" onchange="importarPlanilha(this)">
       </label>
     </div>
@@ -195,7 +200,7 @@
       <input type="file" id="cArq" accept=".pfx,.p12">
       <input type="password" id="cSenha" placeholder="Senha do certificado">
       <input id="cApelido" placeholder="Apelido (opcional)">
-      <label class="chk"><input type="checkbox" id="cEsc"> É o e-CNPJ do escritório (procurações)</label>
+      <label class="chk so-master"><input type="checkbox" id="cEsc"> É o e-CNPJ do escritório (procurações)</label>
       <button class="btn" onclick="enviarCertificado()">Enviar certificado</button>
     </div>
   </div>
@@ -211,7 +216,8 @@
 <section id="aba-usuarios" class="oculto">
   <div class="card">
     <div class="aviso">O login de cada pessoa é o nome sem acento e sem espaço (ex.: <b>waleska</b>). O PIN tem 6 números
-      e é digitado aqui por você; ninguém consegue ver o PIN depois.</div>
+      e é digitado aqui por você; ninguém consegue ver o PIN depois. Nas chaves de cada pessoa você escolhe quais abas ela usa
+      (o Master usa todas; a aba Usuários e o e-CNPJ do escritório são só do Master).</div>
     <div class="linha">
       <input id="uNome" placeholder="Nome (ex.: Camila)">
       <input id="uPin" type="password" inputmode="numeric" maxlength="6" placeholder="PIN (6 números)" autocomplete="new-password">
@@ -221,7 +227,7 @@
   </div>
   <div class="tabela">
     <table>
-      <thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Novo PIN</th><th></th></tr></thead>
+      <thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Abas liberadas</th><th>Situação</th><th>Novo PIN</th><th></th></tr></thead>
       <tbody id="tbUsers"></tbody>
     </table>
   </div>
@@ -271,6 +277,22 @@ function toast(t, ms = 4000) {
 const DOMINIO_LOGIN = "captura.fag";
 const loginDe = (nome) => String(nome||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"");
 let perfil = null;
+const PERMS = { buscar: "Buscar", notas: "Notas", clientes: "Clientes", certificados: "Certificados", historico: "Histórico" };
+const pode = (aba) => perfil?.papel === "master" || perfil?.permissoes?.[aba] === true;
+
+function aplicarPermissoes() {
+  document.body.classList.toggle("master", perfil.papel === "master");
+  Object.keys(PERMS).forEach((a) => document.body.classList.toggle("perm-" + a, pode(a)));
+  let primeira = null;
+  document.querySelectorAll("nav button").forEach((b) => {
+    const a = b.dataset.aba;
+    const ok = a === "usuarios" ? perfil.papel === "master" : pode(a);
+    b.classList.toggle("oculto", !ok);
+    if (ok && !primeira) primeira = b;
+  });
+  const ativa = document.querySelector("nav button.ativo");
+  if (!ativa || ativa.classList.contains("oculto")) primeira?.click();
+}
 
 async function entrar() {
   $("lErro").textContent = "";
@@ -288,7 +310,7 @@ sb.auth.onAuthStateChange((_e, session) => {
   $("app").classList.toggle("oculto", !logado);
   $("usuario").classList.toggle("oculto", !logado);
   if (logado) carregarPerfil(session.user);
-  else { perfil = null; iniciado = false; document.body.classList.remove("master"); }
+  else { perfil = null; iniciado = false; document.body.className = ""; }
 });
 
 // ---------------- ABAS ----------------
@@ -311,7 +333,7 @@ async function carregarPerfil(user) {
     return;
   }
   perfil = data;
-  document.body.classList.toggle("master", perfil.papel === "master");
+  aplicarPermissoes();
   $("emailUser").textContent = `${perfil.nome} · ${perfil.papel === "master" ? "Master" : "Comum"}`;
   iniciar();
 }
@@ -324,7 +346,7 @@ async function iniciar() {
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   $("bIni").value = $("nIni").value = iso(ini);
   $("bFim").value = $("nFim").value = iso(fim);
-  await Promise.all([carregarClientes(), perfil.papel === "master" ? carregarCerts() : Promise.resolve()]);
+  await Promise.all([carregarClientes(), carregarCerts()]);
   carregarUltimoLote();
 }
 
@@ -361,18 +383,18 @@ function renderClientes() {
       <td>${esc(c.razao_social)}</td>
       <td>${fmtCnpj(c.cnpj)}</td>
       <td>
-        <select onchange="mudarAcesso('${c.id}', this.value)" ${perfil?.papel === "master" ? "" : "disabled"}>
+        <select onchange="mudarAcesso('${c.id}', this.value)" ${pode("clientes") ? "" : "disabled"}>
           <option value="procuracao" ${c.tipo_acesso==="procuracao"?"selected":""}>Procuração (e-CNPJ FAG)</option>
-          <option value="certificado" ${c.tipo_acesso==="certificado"?"selected":""}>Certificado próprio${cert || perfil?.papel !== "master" ? "" : " (não enviado)"}</option>
+          <option value="certificado" ${c.tipo_acesso==="certificado"?"selected":""}>Certificado próprio${cert || !pode("clientes") ? "" : " (não enviado)"}</option>
         </select>
       </td>
       <td class="num">${c.ultimo_nsu}</td>
       <td>${fmtData(c.ultima_consulta)}</td>
       <td>${tagStatus(c)}<div class="msg">${esc(c.ultima_mensagem || "")}</div></td>
       <td style="white-space:nowrap">
-        <button class="btn peq" onclick="puxarUm('${c.id}', false, this)">Puxar</button>
-        <button class="btn sec peq" title="Ignora o intervalo de 1 hora" onclick="puxarUm('${c.id}', true, this)">Forçar</button>
-        <button class="btn sec peq so-master" onclick="alternarAtivo('${c.id}')">${c.ativo ? "Desativar" : "Ativar"}</button>
+        <button class="btn peq so-buscar" onclick="puxarUm('${c.id}', false, this)">Puxar</button>
+        <button class="btn sec peq so-buscar" title="Ignora o intervalo de 1 hora" onclick="puxarUm('${c.id}', true, this)">Forçar</button>
+        <button class="btn sec peq so-clientes" onclick="alternarAtivo('${c.id}')">${c.ativo ? "Desativar" : "Ativar"}</button>
       </td></tr>`;
   }).join("") || '<tr><td colspan="7" class="msg">Nenhum cliente. Importe a planilha.</td></tr>';
 }
@@ -739,6 +761,8 @@ async function carregarUsuarios() {
   $("tbUsers").innerHTML = data.map((u) => `<tr style="${u.ativo ? "" : "opacity:.5"}">
     <td>${esc(u.nome)}</td><td><code>${esc(u.login)}</code></td>
     <td>${u.papel === "master" ? '<span class="tag ok">Master</span>' : '<span class="tag">Comum</span>'}</td>
+    <td>${u.papel === "master" ? '<span class="msg">Todas (Master)</span>' : `<div class="perms">${Object.keys(PERMS).map((a) =>
+      `<label><input type="checkbox" ${u.permissoes?.[a] ? "checked" : ""} onchange="salvarPermissoes('${u.user_id}', this)" data-aba="${a}">${PERMS[a]}</label>`).join("")}</div>`}</td>
     <td>${u.ativo ? "Ativo" : '<span class="tag err">Desativado</span>'}</td>
     <td><input type="password" inputmode="numeric" maxlength="6" placeholder="6 números" id="pin-${u.user_id}" autocomplete="new-password" style="width:110px">
         <button class="btn sec peq" onclick="redefinirPin('${u.user_id}')">Salvar</button></td>
@@ -746,6 +770,14 @@ async function carregarUsuarios() {
       <button class="btn sec peq" onclick="mudarUsuario('${u.user_id}', {acao:'papel', papel:'${u.papel === "master" ? "comum" : "master"}'})">${u.papel === "master" ? "Tornar Comum" : "Tornar Master"}</button>
       <button class="btn sec peq" onclick="mudarUsuario('${u.user_id}', {acao:'ativar', ativo:${!u.ativo}})">${u.ativo ? "Desativar" : "Ativar"}</button>`}</td>
   </tr>`).join("");
+}
+async function salvarPermissoes(id, chk) {
+  const caixa = chk.closest(".perms");
+  const permissoes = Object.fromEntries([...caixa.querySelectorAll("input")].map((i) => [i.dataset.aba, i.checked]));
+  caixa.querySelectorAll("input").forEach((i) => i.disabled = true);
+  const ok = await chamarUsuarios({ acao: "permissoes", user_id: id, permissoes });
+  if (!ok) chk.checked = !chk.checked;
+  caixa.querySelectorAll("input").forEach((i) => i.disabled = false);
 }
 async function criarUsuario() {
   const ok = await chamarUsuarios({ acao: "criar", nome: $("uNome").value, pin: $("uPin").value, papel: $("uPapel").value });
@@ -785,7 +817,7 @@ function cnpjValido(c) {
 
 (function montarCadastroCliente() {
   const div = document.createElement("div");
-  div.className = "linha so-master"; div.style.marginTop = "12px";
+  div.className = "linha so-clientes"; div.style.marginTop = "12px";
   div.innerHTML = `<b>Novo cliente:</b>
     <input id="ncNome" placeholder="Razão social" style="min-width:280px">
     <input id="ncCnpj" placeholder="CNPJ" style="width:180px" inputmode="numeric"
