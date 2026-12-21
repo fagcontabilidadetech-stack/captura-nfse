@@ -7,6 +7,8 @@
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
 <style>
   :root{
     --bg:#f4f6f8; --card:#fff; --tx:#1d2733; --mut:#67737f; --bd:#dfe4ea;
@@ -67,6 +69,7 @@
   .resumo b{display:block;font-size:20px}
   .resumo span{font-size:12px;color:var(--mut)}
   label.campo{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+  .desc-trib { max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
 <body>
@@ -172,7 +175,7 @@
       <button class="btn sec" style="margin-top:14px" onclick="carregarNotas()">Filtrar</button>
       <span class="espaco"></span>
       <button class="btn sec" style="margin-top:14px" onclick="exportarLista()">Exportar lista (Excel)</button>
-      <button class="btn" style="margin-top:14px" onclick="baixarZip()">Baixar XMLs (ZIP)</button>
+      <button class="btn" style="margin-top:14px" onclick="baixarZip()">Baixar XML + PDF (ZIP)</button>
     </div>
     <div class="chips" id="nChips"></div>
     <div class="msg" id="nResumo" style="margin-top:8px;max-width:none"></div>
@@ -180,7 +183,7 @@
   <div class="tabela">
     <table>
       <thead><tr>
-        <th>Cliente</th><th>Tipo</th><th>Nº</th><th>Competência</th><th>Prestador / Tomador</th>
+        <th>Cliente</th><th>Tipo</th><th>Nº</th><th>Competência</th><th>Cód. trib. nacional</th><th>Prestador / Tomador</th>
         <th>Valor</th><th>ISS retido</th><th>Situação</th><th>Download</th>
       </tr></thead>
       <tbody id="tbNotas"></tbody>
@@ -669,12 +672,51 @@ async function carregarNotas() {
   $("tbNotas").innerHTML = notas.map((n) => `<tr>
     <td>${esc(n.clientes?.razao_social)}</td><td>${TIPOS[n.papel] || n.papel}</td><td>${esc(n.numero)}</td>
     <td>${fmtDia((n.data_competencia || "") + "T12:00")}</td>
+    <td title="${esc(n.desc_trib_nacional || "")}">${n.cod_trib_nacional ? `<b>${fmtCodTrib(n.cod_trib_nacional)}</b><div class="msg desc-trib">${esc(n.desc_trib_nacional || "")}</div>` : "—"}</td>
     <td>${esc(n.prestador_nome)}<div class="msg">${fmtCnpj(n.papel === "prestador" ? n.tomador_cnpj : n.prestador_cnpj)}</div></td>
     <td class="num">${fmtVal(n.valor_servico)}</td>
     <td>${n.iss_retido == null ? "—" : n.iss_retido ? '<span class="tag warn">Sim</span>' : "Não"}</td>
     <td>${n.cancelada ? '<span class="tag err">Cancelada</span>' : '<span class="tag ok">Normal</span>'}</td>
-    <td>${n.baixado_em ? `<span class="msg">baixada ${fmtDia(n.baixado_em)}</span>` : (n.storage_path ? '<span class="tag">Aguardando</span>' : "—")}</td></tr>`).join("")
-    || '<tr><td colspan="9" class="msg">Nenhuma nota para esse filtro.</td></tr>';
+    <td>${n.baixado_em ? `<span class="msg">baixada ${fmtDia(n.baixado_em)}</span>` : (n.storage_path ? '<span class="tag">Aguardando</span>' : "—")}
+      ${n.storage_path ? `<button class="btn sec peq" style="margin-left:4px" title="Gerar o PDF (DANFSe) desta nota" onclick="baixarPdf('${n.id}', this)">PDF</button>` : ""}</td></tr>`).join("")
+    || '<tr><td colspan="10" class="msg">Nenhuma nota para esse filtro.</td></tr>';
+  completarCodigos(notas);
+}
+
+// Notas capturadas antes do campo existir: lê o código no XML que ainda está guardado
+let completando = false;
+async function completarCodigos(lista) {
+  if (completando || !pode("notas")) return;
+  const faltam = lista.filter((n) => !n.cod_trib_nacional && n.storage_path).slice(0, 300);
+  if (!faltam.length) return;
+  completando = true;
+  let mudou = 0;
+  for (let i = 0; i < faltam.length; i += 8) {
+    await Promise.all(faltam.slice(i, i + 8).map(async (n) => {
+      const xml = await lerXml(n.storage_path);
+      if (!xml) return;
+      const d = dadosNfse(xml);
+      if (!d.codTribNac) return;
+      const { error } = await sb.from("notas").update({ cod_trib_nacional: d.codTribNac, desc_trib_nacional: d.descTribNac || null }).eq("id", n.id);
+      if (!error) { n.cod_trib_nacional = d.codTribNac; n.desc_trib_nacional = d.descTribNac; mudou++; }
+    }));
+  }
+  completando = false;
+  if (mudou) carregarNotas();
+}
+
+function nomePdf(n) {
+  return `NFSe_${n.numero || n.chave_acesso}_${nomeArq(n.prestador_nome || "").slice(0, 40)}.pdf`.replace(/_\.pdf$/, ".pdf");
+}
+async function baixarPdf(id, botao) {
+  const n = notas.find((x) => x.id === id); if (!n) return;
+  botao.disabled = true; botao.textContent = "...";
+  try {
+    const xml = await lerXml(n.storage_path);
+    if (!xml) return toast("XML não encontrado no servidor.");
+    gerarDanfse(xml, { cancelada: n.cancelada }).save(nomePdf(n));
+  } catch (e) { toast("✖ Não foi possível gerar o PDF: " + e.message, 7000); }
+  finally { botao.disabled = false; botao.textContent = "PDF"; }
 }
 
 async function lerXml(path) {
@@ -697,7 +739,7 @@ async function baixarZip() {
     eventos = eventos.concat(data || []);
   }
   const papelDaChave = Object.fromEntries(alvo.map((n) => [n.cliente_id + n.chave_acesso, n.papel]));
-  const zip = new JSZip(); const ok = []; const falhas = [];
+  const zip = new JSZip(); const ok = []; const falhas = []; const semPdf = [];
   const todos = [...alvo, ...eventos];
   for (let i = 0; i < todos.length; i += 10) {
     await Promise.all(todos.slice(i, i + 10).map(async (n) => {
@@ -707,7 +749,12 @@ async function baixarZip() {
       const pastaCli = `${nomeArq(n.clientes?.razao_social)} ${n.clientes?.cnpj}`;
       const sub = n.tipo_documento === "EVENTO" ? "eventos/" : "";
       const nome = n.storage_path.split("/").pop().replace(/\.gz$/, "");
-      zip.file(`${pastaCli}/${n.competencia}/${PASTAS[papel] || "Outras"}/${sub}${nome}`, xml);
+      const pasta = `${pastaCli}/${n.competencia}/${PASTAS[papel] || "Outras"}/${sub}`;
+      zip.file(pasta + nome, xml);
+      if (n.tipo_documento === "NFSE") {
+        try { zip.file(pasta + nome.replace(/\.xml$/i, "") + ".pdf", gerarDanfse(xml, { cancelada: n.cancelada }).output("arraybuffer")); }
+        catch (e) { semPdf.push(n); }
+      }
       ok.push(n);
     }));
   }
@@ -715,7 +762,7 @@ async function baixarZip() {
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
   a.download = `NFSe_${(TIPOS[tipoNotas] || "Todos").normalize("NFD").replace(/[\u0300-\u036f]/g, "")}_${$("nIni").value}_a_${$("nFim").value}.zip`;
   a.click();
-  toast(`✔ ZIP gerado com ${ok.length} arquivo(s).` + (falhas.length ? ` ${falhas.length} não encontrado(s).` : ""), 8000);
+  toast(`✔ ZIP gerado com ${ok.length} arquivo(s).` + (falhas.length ? ` ${falhas.length} não encontrado(s).` : "") + (semPdf.length ? ` ${semPdf.length} PDF(s) não gerado(s).` : ""), 8000);
 
   // Libera espaço: apaga os XMLs do servidor e guarda só a linha de controle
   setTimeout(async () => {
@@ -740,6 +787,7 @@ function exportarLista() {
     "Cliente": n.clientes?.razao_social, "CNPJ Cliente": fmtCnpj(n.clientes?.cnpj), "Tipo": TIPOS[n.papel] || n.papel,
     "Número": n.numero, "Emissão": fmtDia(n.data_emissao), "Competência": fmtDia((n.data_competencia || "") + "T12:00"),
     "Prestador": n.prestador_nome, "CNPJ Prestador": fmtCnpj(n.prestador_cnpj), "CNPJ Tomador": fmtCnpj(n.tomador_cnpj),
+    "Cód. Trib. Nacional": fmtCodTrib(n.cod_trib_nacional), "Descrição Trib. Nacional": n.desc_trib_nacional || "",
     "Município": n.municipio, "Valor Serviço": Number(n.valor_servico || 0), "Valor Líquido": Number(n.valor_liquido || 0),
     "ISS Retido": n.iss_retido == null ? "" : n.iss_retido ? "Sim" : "Não",
     "Cancelada": n.cancelada ? "Sim" : "Não", "Baixada em": n.baixado_em ? fmtDia(n.baixado_em) : "", "Chave de Acesso": n.chave_acesso,
@@ -747,6 +795,239 @@ function exportarLista() {
   const ws = XLSX.utils.json_to_sheet(linhas);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "NFS-e");
   XLSX.writeFile(wb, `NFSe_${$("nIni").value}_a_${$("nFim").value}.xlsx`);
+}
+
+// ---------------- DANFSe (PDF a partir do XML da NFS-e nacional) ----------------
+// Usa jsPDF (window.jspdf.jsPDF) e qrcode-generator (window.qrcode).
+function xmlDoc(xml) { return new DOMParser().parseFromString(xml, "text/xml"); }
+function noXml(raiz, ...caminho) { // primeira ocorrência seguindo o caminho de tags
+  let atual = raiz;
+  for (const tag of caminho) {
+    if (!atual) return null;
+    const l = atual.getElementsByTagNameNS("*", tag);
+    atual = l && l.length ? l[0] : null;
+  }
+  return atual;
+}
+function txXml(raiz, ...caminho) { const n = noXml(raiz, ...caminho); return n ? (n.textContent || "").trim() : ""; }
+
+function fmtCodTrib(c) { const d = String(c || "").replace(/\D/g, ""); return d.length === 6 ? `${d.slice(0, 2)}.${d.slice(2, 4)}.${d.slice(4)}` : (c || ""); }
+function fmtDoc(d) {
+  d = String(d || "").replace(/\D/g, "");
+  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+  if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+  return d;
+}
+function fmtMoeda(v) { return v === "" || v == null ? "-" : Number(v).toLocaleString("pt-BR", { style: "currency", currency: "BRL" }); }
+function fmtDh(v) {
+  if (!v) return "-";
+  const m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/);
+  if (!m) return v;
+  return `${m[3]}/${m[2]}/${m[1]}` + (m[4] ? ` ${m[4]}:${m[5]}` : "");
+}
+function fmtPerc(v) { return v === "" || v == null ? "-" : `${Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 4 })}%`; }
+
+/** Lê os dados da NFS-e que vão para o PDF (e para a tela) */
+function dadosNfse(xml) {
+  const d = xmlDoc(xml);
+  const inf = noXml(d, "infNFSe") || d;
+  const dps = noXml(inf, "infDPS") || inf;
+  const emit = noXml(inf, "emit");
+  const prest = noXml(dps, "prest");
+  const toma = noXml(dps, "toma");
+  const interm = noXml(dps, "interm");
+  const serv = noXml(dps, "serv");
+  const valDps = noXml(dps, "valores");
+  const valNf = (() => { // <valores> direto de infNFSe (não o da DPS)
+    for (const c of Array.from(inf.childNodes || [])) if (c.localName === "valores") return c;
+    return null;
+  })();
+  const pessoa = (no, temEmit) => {
+    if (!no) return null;
+    const end = noXml(no, "enderNac") || noXml(no, "end") || no;
+    const lgr = [txXml(end, "xLgr"), txXml(end, "nro"), txXml(end, "xCpl")].filter(Boolean).join(", ");
+    return {
+      doc: txXml(no, "CNPJ") || txXml(no, "CPF") || txXml(no, "NIF"),
+      im: txXml(no, "IM"),
+      nome: txXml(no, "xNome") + (temEmit && txXml(no, "xFant") ? ` (${txXml(no, "xFant")})` : ""),
+      endereco: [lgr, txXml(end, "xBairro")].filter(Boolean).join(" - "),
+      cep: txXml(end, "CEP"),
+      uf: txXml(end, "UF"),
+      fone: txXml(no, "fone"),
+      email: txXml(no, "email"),
+    };
+  };
+  const id = (inf.getAttribute && inf.getAttribute("Id")) || "";
+  const chave = id.replace(/^NFS/, "") || "";
+  const prestador = pessoa(emit || prest, true) || {};
+  if (prest && !prestador.im) prestador.im = txXml(prest, "IM");
+  return {
+    chave,
+    numero: txXml(inf, "nNFSe"),
+    nDFSe: txXml(inf, "nDFSe"),
+    dhProc: txXml(inf, "dhProc"),
+    dhEmi: txXml(dps, "dhEmi"),
+    dCompet: txXml(dps, "dCompet"),
+    serieDps: txXml(dps, "serie"),
+    nDps: txXml(dps, "nDPS"),
+    locEmi: txXml(inf, "xLocEmi"),
+    locPrest: txXml(inf, "xLocPrestacao"),
+    locIncid: txXml(inf, "xLocIncid"),
+    ambiente: txXml(dps, "tpAmb"),
+    prestador,
+    opSimp: txXml(prest, "regTrib", "opSimpNac"),
+    tomador: pessoa(toma),
+    intermediario: pessoa(interm),
+    codTribNac: txXml(serv, "cServ", "cTribNac"),
+    descTribNac: txXml(inf, "xTribNac"),
+    codTribMun: txXml(serv, "cServ", "cTribMun"),
+    descTribMun: txXml(inf, "xTribMun"),
+    nbs: txXml(serv, "cServ", "cNBS"),
+    descServ: txXml(serv, "cServ", "xDescServ"),
+    infCompl: txXml(serv, "infoCompl", "xInfComp"),
+    vServ: txXml(valDps, "vServPrest", "vServ"),
+    vDescIncond: txXml(valDps, "vDescCondIncond", "vDescIncond"),
+    vDescCond: txXml(valDps, "vDescCondIncond", "vDescCond"),
+    tribISSQN: txXml(valDps, "tribMun", "tribISSQN"),
+    tpRetISSQN: txXml(valDps, "tribMun", "tpRetISSQN"),
+    pAliq: txXml(valNf, "pAliqAplic") || txXml(valDps, "tribMun", "pAliq"),
+    vBC: txXml(valNf, "vBC"),
+    vISSQN: txXml(valNf, "vISSQN"),
+    vTotalRet: txXml(valNf, "vTotalRet"),
+    vLiq: txXml(valNf, "vLiq"),
+    vPis: txXml(valDps, "piscofins", "vPis"),
+    vCofins: txXml(valDps, "piscofins", "vCofins"),
+    tpRetPisCofins: txXml(valDps, "piscofins", "tpRetPisCofins"),
+    vRetIRRF: txXml(valDps, "tribFed", "vRetIRRF"),
+    vRetCSLL: txXml(valDps, "tribFed", "vRetCSLL"),
+    vRetCP: txXml(valDps, "tribFed", "vRetCP"),
+  };
+}
+
+const NOME_TRIB_ISSQN = { "1": "Operação tributável", "2": "Imunidade", "3": "Exportação de serviço", "4": "Não incidência" };
+const NOME_RET_ISSQN = { "1": "Não retido", "2": "Retido pelo tomador", "3": "Retido pelo intermediário" };
+const NOME_SIMPLES = { "1": "Não optante", "2": "MEI", "3": "Optante - ME/EPP" };
+
+/** Gera o PDF e devolve o objeto jsPDF */
+function gerarDanfse(xml, { cancelada = false } = {}) {
+  const n = dadosNfse(xml);
+  const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+  const L = 10, R = 200, W = R - L;
+  let y = 10;
+  const cinza = () => pdf.setTextColor(90), preto = () => pdf.setTextColor(0);
+
+  const novaPaginaSeNecessario = (alt) => { if (y + alt > 285) { pdf.addPage(); y = 10; } };
+  const titulo = (t) => {
+    novaPaginaSeNecessario(12);
+    pdf.setFillColor(232, 236, 241); pdf.rect(L, y, W, 5.5, "F");
+    pdf.setFont("helvetica", "bold"); pdf.setFontSize(8); preto();
+    pdf.text(t.toUpperCase(), L + 1.5, y + 3.9); y += 6.5;
+  };
+  // grade de campos: lista de [rótulo, valor, colunas (de 4)]
+  const campos = (lista) => {
+    let x = L, linhaAlt = 0;
+    const largCol = W / 4;
+    for (const [rot, val, cols = 1] of lista) {
+      const larg = largCol * cols;
+      if (x + larg > R + 0.1) { y += linhaAlt; x = L; linhaAlt = 0; }
+      pdf.setFont("helvetica", "normal"); pdf.setFontSize(8);
+      const linhas = pdf.splitTextToSize(String(val || "-"), larg - 2);
+      const alt = 4 + linhas.length * 3.6;
+      novaPaginaSeNecessario(alt);
+      pdf.setFontSize(6.5); cinza(); pdf.text(rot, x + 1, y + 2.6);
+      pdf.setFontSize(8); preto(); pdf.text(linhas, x + 1, y + 6);
+      linhaAlt = Math.max(linhaAlt, alt);
+      x += larg;
+    }
+    y += linhaAlt + 1.5;
+  };
+
+  // Cabeçalho
+  pdf.setFont("helvetica", "bold"); pdf.setFontSize(13); preto();
+  pdf.text("DANFSe", L, y + 5);
+  pdf.setFont("helvetica", "normal"); pdf.setFontSize(8.5);
+  pdf.text("Documento Auxiliar da Nota Fiscal de Serviço eletrônica", L, y + 10);
+  pdf.setFontSize(7.5); cinza();
+  pdf.text("NFS-e - Padrão Nacional", L, y + 14);
+  preto();
+
+  // QR Code para consulta pública
+  if (n.chave && window.qrcode) {
+    const q = window.qrcode(0, "M");
+    q.addData(`https://www.nfse.gov.br/ConsultaPublica/?tpc=1&chave=${n.chave}`); q.make();
+    const mod = q.getModuleCount(), tam = 26, px = tam / mod, qx = R - tam, qy = y;
+    pdf.setFillColor(0);
+    for (let r = 0; r < mod; r++) for (let c = 0; c < mod; c++) if (q.isDark(r, c)) pdf.rect(qx + c * px, qy + r * px, px + 0.02, px + 0.02, "F");
+  }
+  // Número em destaque
+  pdf.setFont("helvetica", "bold"); pdf.setFontSize(9);
+  pdf.text("Número da NFS-e", 120, y + 5, { align: "center" });
+  pdf.setFontSize(15); pdf.text(n.numero || "-", 120, y + 12, { align: "center" });
+  y += 28;
+  campos([
+    ["Chave de acesso", n.chave.replace(/(.{4})/g, "$1 ").trim(), 4],
+    ["Competência", fmtDh(n.dCompet)], ["Emissão da DPS", fmtDh(n.dhEmi)],
+    ["Emissão da NFS-e", fmtDh(n.dhProc)], ["DPS (série / número)", [n.serieDps, n.nDps].filter(Boolean).join(" / ")],
+    ["Município emissor", n.locEmi], ["Local da prestação", n.locPrest], ["Município de incidência do ISSQN", n.locIncid, 2],
+  ]);
+
+  const blocoPessoa = (tit, p, extra = []) => {
+    if (!p) return;
+    titulo(tit);
+    campos([
+      ["Nome / Razão social", p.nome, 3], ["CNPJ / CPF", fmtDoc(p.doc)],
+      ["Endereço", [p.endereco, p.uf, p.cep && `CEP ${p.cep}`].filter(Boolean).join(" - "), 2],
+      ["Inscrição municipal", p.im], ["Telefone", p.fone],
+      ["E-mail", p.email, 2], ...extra,
+    ]);
+  };
+  blocoPessoa("Prestador do serviço", n.prestador, [["Simples Nacional", NOME_SIMPLES[n.opSimp] || n.opSimp, 2]]);
+  blocoPessoa("Tomador do serviço", n.tomador || { nome: "Não identificado" });
+  if (n.intermediario && (n.intermediario.doc || n.intermediario.nome)) blocoPessoa("Intermediário do serviço", n.intermediario);
+
+  titulo("Serviço prestado");
+  campos([
+    ["Código de tributação nacional", `${fmtCodTrib(n.codTribNac)}${n.descTribNac ? " - " + n.descTribNac : ""}`, 4],
+    ["Código de tributação municipal", [n.codTribMun, n.descTribMun].filter(Boolean).join(" - "), 3], ["Código NBS", n.nbs],
+    ["Descrição do serviço", n.descServ, 4],
+  ]);
+  if (n.infCompl) campos([["Informações complementares", n.infCompl, 4]]);
+
+  titulo("Tributação municipal (ISSQN)");
+  campos([
+    ["Tributação do ISSQN", NOME_TRIB_ISSQN[n.tribISSQN] || n.tribISSQN], ["Retenção do ISSQN", NOME_RET_ISSQN[n.tpRetISSQN] || n.tpRetISSQN],
+    ["Alíquota aplicada", fmtPerc(n.pAliq)], ["Base de cálculo", fmtMoeda(n.vBC)],
+    ["Valor do ISSQN", fmtMoeda(n.vISSQN)],
+  ]);
+
+  titulo("Tributação federal");
+  campos([
+    ["PIS", fmtMoeda(n.vPis)], ["COFINS", fmtMoeda(n.vCofins)],
+    ["Retenção PIS/COFINS", { "1": "Retido", "2": "Não retido" }[n.tpRetPisCofins] || n.tpRetPisCofins || "-"],
+    ["IRRF retido", fmtMoeda(n.vRetIRRF)], ["CSLL retida", fmtMoeda(n.vRetCSLL)], ["Contribuição previdenciária retida", fmtMoeda(n.vRetCP)],
+  ]);
+
+  titulo("Valor total");
+  campos([
+    ["Valor do serviço", fmtMoeda(n.vServ)], ["Desconto incondicionado", fmtMoeda(n.vDescIncond)],
+    ["Total de retenções", fmtMoeda(n.vTotalRet)], ["Valor líquido da NFS-e", fmtMoeda(n.vLiq)],
+  ]);
+
+  // Rodapé em todas as páginas
+  const paginas = pdf.getNumberOfPages();
+  for (let p = 1; p <= paginas; p++) {
+    pdf.setPage(p);
+    pdf.setFont("helvetica", "normal"); pdf.setFontSize(6.5); cinza();
+    pdf.text("Gerado a partir do XML oficial da NFS-e pelo sistema Captura NFS-e - FAG Serviços Contábeis.", L, 289);
+    pdf.text("Consulte a autenticidade em www.nfse.gov.br/ConsultaPublica pela chave de acesso.", L, 292);
+    pdf.text(`Página ${p} de ${paginas}`, R, 292, { align: "right" });
+    if (n.ambiente === "2" || cancelada) {
+      pdf.setFont("helvetica", "bold"); pdf.setFontSize(60); pdf.setTextColor(235, 160, 160);
+      pdf.text(cancelada ? "CANCELADA" : "HOMOLOGAÇÃO", 105, 170, { align: "center", angle: 35 });
+    }
+  }
+  preto();
+  return pdf;
 }
 
 // ---------------- USUÁRIOS ----------------
