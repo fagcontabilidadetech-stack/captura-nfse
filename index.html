@@ -49,6 +49,19 @@
   #toast{position:fixed;bottom:20px;right:20px;background:var(--tx);color:#fff;padding:12px 16px;border-radius:8px;max-width:420px;opacity:0;transition:opacity .3s;pointer-events:none}
   #toast.on{opacity:1}
   label.chk{display:flex;gap:6px;align-items:center;color:var(--mut)}
+  .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+  .chip{border:1px solid var(--bd);background:#fff;border-radius:20px;padding:6px 14px;cursor:pointer;font-size:13px;color:var(--mut)}
+  .chip.ativo{background:var(--pri);border-color:var(--pri);color:#fff}
+  .chip b{margin-left:4px}
+  .banner{padding:14px 16px;border-radius:10px;margin-bottom:16px;font-size:14px}
+  .banner.ok{background:#e3f4ea;color:#14532d;border:1px solid #b7e1c6}
+  .banner.run{background:#eef3f8;color:var(--pri);border:1px solid #c9d9ea}
+  .banner.warn{background:#fdf3e1;color:#7a4b0b;border:1px solid #f0d8a8}
+  .resumo{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-top:12px}
+  .resumo div{background:#fff;border:1px solid var(--bd);border-radius:8px;padding:10px}
+  .resumo b{display:block;font-size:20px}
+  .resumo span{font-size:12px;color:var(--mut)}
+  label.campo{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
 </style>
 </head>
 <body>
@@ -70,16 +83,47 @@
 
 <div id="app" class="oculto">
 <nav>
-  <button data-aba="clientes" class="ativo">Clientes</button>
+  <button data-aba="buscar" class="ativo">Buscar</button>
   <button data-aba="notas">Notas</button>
+  <button data-aba="clientes">Clientes</button>
   <button data-aba="certificados" class="so-master">Certificados</button>
   <button data-aba="historico">Histórico</button>
   <button data-aba="usuarios" class="so-master">Usuários</button>
 </nav>
 <main>
 
+<!-- ================= BUSCAR ================= -->
+<section id="aba-buscar">
+  <div class="card">
+    <h3 style="margin:0 0 10px">Nova busca de NFS-e</h3>
+    <div class="linha">
+      <label class="campo">De<input type="date" id="bIni"></label>
+      <label class="campo">Até<input type="date" id="bFim"></label>
+      <label class="campo">Clientes
+        <select id="bCli" style="min-width:300px"><option value="">Todos os clientes ativos</option></select></label>
+      <span class="espaco"></span>
+      <button class="btn" id="btnBuscar" onclick="iniciarBusca()">Buscar</button>
+      <button class="btn sec oculto" id="btnParar" onclick="parar=true">Parar</button>
+    </div>
+    <p class="msg" style="max-width:none;margin:10px 0 0">O Ambiente Nacional entrega as notas em fila, sem filtro de data. O sistema lê a fila de cada
+      cliente até o fim e separa as notas do período escolhido. Notas de outros períodos ficam guardadas para quando você buscar o período delas.</p>
+  </div>
+  <div id="bBanner"></div>
+  <div class="card oculto" id="bPainel">
+    <div class="linha"><b id="bTitulo"></b><span class="espaco"></span><span class="msg" id="bHora"></span></div>
+    <div class="barra"><div id="barra"></div></div>
+    <div class="resumo" id="bResumo"></div>
+  </div>
+  <div class="tabela oculto" id="bTabela">
+    <table>
+      <thead><tr><th>Cliente</th><th>CNPJ</th><th>Situação</th><th>Docs novos</th><th>Mensagem</th></tr></thead>
+      <tbody id="tbItens"></tbody>
+    </table>
+  </div>
+</section>
+
 <!-- ================= CLIENTES ================= -->
-<section id="aba-clientes">
+<section id="aba-clientes" class="oculto">
   <div class="card">
     <div class="linha">
       <input id="fCli" placeholder="Buscar por nome ou CNPJ" oninput="renderClientes()" style="min-width:260px">
@@ -93,12 +137,6 @@
       <label class="btn sec so-master" style="display:inline-block">Importar planilha
         <input type="file" accept=".xlsx,.xls,.csv" class="oculto" onchange="importarPlanilha(this)">
       </label>
-      <button class="btn" id="btnTodos" onclick="puxarTodos()">Puxar notas de todos</button>
-      <button class="btn sec oculto" id="btnParar" onclick="parar=true">Parar</button>
-    </div>
-    <div id="progresso" class="oculto">
-      <div class="barra"><div id="barra"></div></div>
-      <div class="msg" id="progTxt" style="margin-top:6px"></div>
     </div>
   </div>
   <div class="tabela">
@@ -116,26 +154,29 @@
 <section id="aba-notas" class="oculto">
   <div class="card">
     <div class="linha">
-      <select id="nCli" style="min-width:280px"><option value="">Todos os clientes</option></select>
-      <input id="nComp" type="month">
-      <select id="nPapel">
-        <option value="tomador">Tomadas</option>
-        <option value="prestador">Prestadas</option>
-        <option value="">Todas</option>
-      </select>
-      <label class="chk"><input type="checkbox" id="nCanc"> incluir canceladas</label>
-      <button class="btn sec" onclick="carregarNotas()">Filtrar</button>
+      <label class="campo">Competência de<input type="date" id="nIni"></label>
+      <label class="campo">até<input type="date" id="nFim"></label>
+      <label class="campo">Cliente<select id="nCli" style="min-width:260px"><option value="">Todos os clientes</option></select></label>
+      <label class="campo">Situação
+        <select id="nSit">
+          <option value="pendente">Aguardando download</option>
+          <option value="baixada">Já baixadas</option>
+          <option value="">Todas</option>
+        </select></label>
+      <label class="chk" style="margin-top:14px"><input type="checkbox" id="nCanc"> incluir canceladas</label>
+      <button class="btn sec" style="margin-top:14px" onclick="carregarNotas()">Filtrar</button>
       <span class="espaco"></span>
-      <button class="btn sec" onclick="exportarLista()">Exportar lista (Excel)</button>
-      <button class="btn" onclick="baixarZip()">Baixar XMLs (ZIP)</button>
+      <button class="btn sec" style="margin-top:14px" onclick="exportarLista()">Exportar lista (Excel)</button>
+      <button class="btn" style="margin-top:14px" onclick="baixarZip()">Baixar XMLs (ZIP)</button>
     </div>
-    <div class="msg" id="nResumo" style="margin-top:8px"></div>
+    <div class="chips" id="nChips"></div>
+    <div class="msg" id="nResumo" style="margin-top:8px;max-width:none"></div>
   </div>
   <div class="tabela">
     <table>
       <thead><tr>
-        <th>Cliente</th><th>Nº</th><th>Emissão</th><th>Competência</th><th>Prestador</th>
-        <th>Valor</th><th>ISS retido</th><th>Situação</th><th></th>
+        <th>Cliente</th><th>Tipo</th><th>Nº</th><th>Competência</th><th>Prestador / Tomador</th>
+        <th>Valor</th><th>ISS retido</th><th>Situação</th><th>Download</th>
       </tr></thead>
       <tbody id="tbNotas"></tbody>
     </table>
@@ -258,6 +299,7 @@ document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
   $("aba-" + b.dataset.aba).classList.remove("oculto");
   if (b.dataset.aba === "historico") carregarLog();
   if (b.dataset.aba === "notas") carregarNotas();
+  if (b.dataset.aba === "buscar") carregarUltimoLote();
   if (b.dataset.aba === "usuarios") carregarUsuarios();
 });
 
@@ -277,9 +319,13 @@ async function carregarPerfil(user) {
 let iniciado = false;
 async function iniciar() {
   if (iniciado) return; iniciado = true;
-  const hoje = new Date(); hoje.setMonth(hoje.getMonth() - 1);
-  $("nComp").value = hoje.toISOString().slice(0, 7);
+  const h = new Date();
+  const ini = new Date(h.getFullYear(), h.getMonth() - 1, 1), fim = new Date(h.getFullYear(), h.getMonth(), 0);
+  const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  $("bIni").value = $("nIni").value = iso(ini);
+  $("bFim").value = $("nFim").value = iso(fim);
   await Promise.all([carregarClientes(), perfil.papel === "master" ? carregarCerts() : Promise.resolve()]);
+  carregarUltimoLote();
 }
 
 // ---------------- CLIENTES ----------------
@@ -288,8 +334,12 @@ async function carregarClientes() {
   if (error) return toast("Erro ao carregar clientes: " + error.message);
   clientes = data;
   renderClientes();
-  $("nCli").innerHTML = '<option value="">Todos os clientes</option>' +
-    clientes.map((c) => `<option value="${c.id}">${esc(c.razao_social)} — ${fmtCnpj(c.cnpj)}</option>`).join("");
+  const opts = clientes.map((c) => `<option value="${c.id}">${esc(c.razao_social)} — ${fmtCnpj(c.cnpj)}</option>`).join("");
+  $("nCli").innerHTML = '<option value="">Todos os clientes</option>' + opts;
+  const sel = $("bCli").value;
+  $("bCli").innerHTML = '<option value="">Todos os clientes ativos</option>' +
+    clientes.filter((c) => c.ativo).map((c) => `<option value="${c.id}">${esc(c.razao_social)} — ${fmtCnpj(c.cnpj)}</option>`).join("");
+  $("bCli").value = sel;
 }
 
 function tagStatus(c) {
@@ -381,10 +431,14 @@ async function importarPlanilha(input) {
 }
 
 // ---------------- CAPTURA ----------------
-async function chamarCaptura(id, forcar) {
+const TIPOS = { tomador: "Tomadas", intermediario: "Intermediação", prestador: "Prestadas" };
+const PASTAS = { tomador: "Tomadas", intermediario: "Intermediacao", prestador: "Prestadas" };
+let loteAtual = null, buscando = false;
+
+async function chamarCaptura(id, forcar, loteId = null) {
   let total = 0, r;
   do {
-    const { data, error } = await sb.functions.invoke("nfse-captura", { body: { cliente_id: id, forcar } });
+    const { data, error } = await sb.functions.invoke("nfse-captura", { body: { cliente_id: id, forcar, lote_id: loteId } });
     if (error) {
       let msg = error.message;
       try { msg = (await error.context.json()).erro || msg; } catch {}
@@ -403,30 +457,135 @@ async function puxarUm(id, forcar, botao) {
   await carregarClientes();
 }
 
-async function puxarTodos() {
-  const fila = clientes.filter((c) => c.ativo);
-  if (!fila.length) return toast("Nenhum cliente ativo.");
-  parar = false;
-  $("btnTodos").disabled = true; $("btnParar").classList.remove("oculto"); $("progresso").classList.remove("oculto");
-  let feitos = 0, docs = 0, erros = 0, i = 0;
-  const atualizar = (nome) => {
-    $("barra").style.width = (feitos / fila.length * 100) + "%";
-    $("progTxt").textContent = `${feitos}/${fila.length} clientes · ${docs} documentos novos · ${erros} com erro` + (nome ? ` · consultando ${nome}` : "");
-  };
-  // 3 consultas em paralelo
+async function iniciarBusca() {
+  if (buscando) return;
+  const ini = $("bIni").value, fim = $("bFim").value;
+  if (!ini || !fim || ini > fim) return toast("Informe um período válido.");
+  const alvo = $("bCli").value ? clientes.filter((c) => c.id === $("bCli").value) : clientes.filter((c) => c.ativo);
+  if (!alvo.length) return toast("Nenhum cliente ativo.");
+  const { data: lote, error } = await sb.from("lotes").insert({
+    periodo_ini: ini, periodo_fim: fim, total_clientes: alvo.length,
+    criado_por: perfil.user_id, criado_por_nome: perfil.nome,
+  }).select().single();
+  if (error) return toast("Erro ao criar a busca: " + error.message);
+  const itens = alvo.map((c) => ({ lote_id: lote.id, cliente_id: c.id }));
+  for (let i = 0; i < itens.length; i += 500) {
+    const r = await sb.from("lote_itens").insert(itens.slice(i, i + 500));
+    if (r.error) return toast("Erro ao montar a fila: " + r.error.message);
+  }
+  executarLote(lote);
+}
+
+async function executarLote(lote) {
+  buscando = true; parar = false; loteAtual = lote;
+  $("btnBuscar").disabled = true; $("btnParar").classList.remove("oculto");
+  document.title = "⏳ Buscando… · Captura NFS-e";
+  const { data: pend } = await sb.from("lote_itens").select("cliente_id")
+    .eq("lote_id", lote.id).in("status", ["aguardando", "buscando"]);
+  const fila = (pend || []).map((p) => p.cliente_id);
+  let i = 0;
   const trabalhador = async () => {
     while (i < fila.length && !parar) {
-      const c = fila[i++]; atualizar(c.razao_social);
-      const r = await chamarCaptura(c.id, false);
-      feitos++; docs += r.qtd || 0; if (!r.ok) erros++;
-      atualizar();
+      const cid = fila[i++];
+      await sb.from("lote_itens").update({ status: "buscando", atualizado_em: new Date().toISOString() })
+        .eq("lote_id", lote.id).eq("cliente_id", cid);
+      renderLote();
+      const r = await chamarCaptura(cid, false, lote.id);
+      const st = !r.ok ? "erro" : (r.qtd > 0 ? "concluido" : "sem_novas");
+      await sb.from("lote_itens").update({ status: st, docs: r.qtd || 0, mensagem: r.mensagem, atualizado_em: new Date().toISOString() })
+        .eq("lote_id", lote.id).eq("cliente_id", cid);
+      renderLote();
     }
   };
   await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
-  $("btnTodos").disabled = false; $("btnParar").classList.add("oculto");
-  toast(parar ? "Captura interrompida." : `Concluído: ${docs} documento(s) novos, ${erros} cliente(s) com erro.`, 8000);
+  const fimStatus = parar ? "interrompido" : "concluido";
+  await sb.from("lotes").update({ status: fimStatus, concluido_em: new Date().toISOString() }).eq("id", lote.id);
+  buscando = false;
+  $("btnBuscar").disabled = false; $("btnParar").classList.add("oculto");
+  document.title = (parar ? "⏸ Busca interrompida" : "✔ Busca concluída") + " · Captura NFS-e";
+  await renderLote();
   carregarClientes();
+  if (!parar) toast("✔ Busca concluída! Veja o resumo e baixe na aba Notas.", 10000);
 }
+
+let renderPendente = null;
+function renderLote() { // evita redesenhar a cada clique
+  if (renderPendente) return renderPendente;
+  renderPendente = new Promise((ok) => setTimeout(async () => { await desenharLote(); renderPendente = null; ok(); }, 400));
+  return renderPendente;
+}
+
+async function carregarUltimoLote() {
+  const { data } = await sb.from("lotes").select("*").order("iniciado_em", { ascending: false }).limit(1);
+  loteAtual = data?.[0] || null;
+  await desenharLote();
+}
+
+async function desenharLote() {
+  const lote = loteAtual;
+  if (!lote) { $("bPainel").classList.add("oculto"); $("bTabela").classList.add("oculto"); $("bBanner").innerHTML = ""; return; }
+  const [{ data: lote2 }, { data: itens }, { data: novas }] = await Promise.all([
+    sb.from("lotes").select("*").eq("id", lote.id).single(),
+    sb.from("lote_itens").select("*, clientes(razao_social, cnpj)").eq("lote_id", lote.id),
+    sb.from("notas").select("papel, data_competencia").eq("lote_id", lote.id).eq("tipo_documento", "NFSE"),
+  ]);
+  Object.assign(lote, lote2 || {});
+  const cont = { aguardando: 0, buscando: 0, concluido: 0, sem_novas: 0, erro: 0 };
+  (itens || []).forEach((it) => cont[it.status]++);
+  const feitos = cont.concluido + cont.sem_novas + cont.erro, total = (itens || []).length || 1;
+  const porTipo = { tomador: 0, intermediario: 0, prestador: 0 }; let noPeriodo = 0;
+  (novas || []).forEach((n) => {
+    if (porTipo[n.papel] !== undefined) porTipo[n.papel]++;
+    if (n.data_competencia && n.data_competencia >= lote.periodo_ini && n.data_competencia <= lote.periodo_fim) noPeriodo++;
+  });
+  const periodo = `${fmtDia(lote.periodo_ini + "T12:00")} a ${fmtDia(lote.periodo_fim + "T12:00")}`;
+
+  let banner = "";
+  if (lote.status === "concluido") {
+    banner = `<div class="banner ok">✔ <b>Busca concluída</b> em ${fmtData(lote.concluido_em)} · período ${periodo} ·
+      ${novas?.length || 0} nota(s) nova(s), ${noPeriodo} dentro do período · ${cont.erro} cliente(s) com erro.
+      ${noPeriodo ? ' <a href="#" onclick="irParaNotas();return false">Ir para o download →</a>' : ""}</div>`;
+  } else if (lote.status === "interrompido") {
+    banner = `<div class="banner warn">⏸ <b>Busca interrompida</b> (${feitos} de ${total} clientes).
+      <button class="btn peq" onclick="continuarLote()">Continuar busca</button></div>`;
+  } else if (!buscando) {
+    banner = `<div class="banner warn">⚠ Esta busca não terminou (a página foi fechada). ${feitos} de ${total} clientes consultados.
+      <button class="btn peq" onclick="continuarLote()">Continuar busca</button></div>`;
+  } else {
+    banner = `<div class="banner run">⏳ <b>Buscando…</b> ${feitos} de ${total} clientes. Pode trocar de aba, mas não feche esta página.</div>`;
+  }
+  $("bBanner").innerHTML = banner;
+  $("bPainel").classList.remove("oculto"); $("bTabela").classList.remove("oculto");
+  $("bTitulo").textContent = `Busca de ${periodo} · por ${lote.criado_por_nome || "—"}`;
+  $("bHora").textContent = `iniciada ${fmtData(lote.iniciado_em)}`;
+  $("barra").style.width = (feitos / total * 100) + "%";
+  $("bResumo").innerHTML = `
+    <div><b>${feitos}/${total}</b><span>clientes consultados</span></div>
+    <div><b>${cont.erro}</b><span>com erro</span></div>
+    <div><b>${porTipo.tomador}</b><span>tomadas novas</span></div>
+    <div><b>${porTipo.intermediario}</b><span>intermediação novas</span></div>
+    <div><b>${porTipo.prestador}</b><span>prestadas novas</span></div>
+    <div><b>${noPeriodo}</b><span>no período</span></div>`;
+  const nomeSt = { aguardando: '<span class="tag">Aguardando</span>', buscando: '<span class="tag warn">Buscando…</span>',
+    concluido: '<span class="tag ok">Concluído</span>', sem_novas: '<span class="tag">Sem novas</span>', erro: '<span class="tag err">Erro</span>' };
+  const ordem = { erro: 0, buscando: 1, aguardando: 2, concluido: 3, sem_novas: 4 };
+  $("tbItens").innerHTML = (itens || []).sort((a, b) => ordem[a.status] - ordem[b.status]).map((it) => `<tr>
+    <td>${esc(it.clientes?.razao_social)}</td><td>${fmtCnpj(it.clientes?.cnpj)}</td><td>${nomeSt[it.status]}</td>
+    <td class="num">${it.docs}</td><td class="msg">${esc(it.mensagem || "")}</td></tr>`).join("");
+}
+
+async function continuarLote() {
+  if (buscando || !loteAtual) return;
+  await sb.from("lotes").update({ status: "em_andamento", concluido_em: null }).eq("id", loteAtual.id);
+  executarLote(loteAtual);
+}
+
+function irParaNotas() {
+  $("nIni").value = loteAtual.periodo_ini; $("nFim").value = loteAtual.periodo_fim; $("nSit").value = "pendente";
+  document.querySelector('nav button[data-aba="notas"]').click();
+}
+
+window.addEventListener("beforeunload", (e) => { if (buscando) { e.preventDefault(); e.returnValue = ""; } });
 
 // ---------------- CERTIFICADOS ----------------
 async function carregarCerts() {
@@ -462,80 +621,110 @@ async function enviarCertificado() {
 }
 
 // ---------------- NOTAS ----------------
+let tipoNotas = "tomador";
+
 async function carregarNotas() {
   let q = sb.from("notas").select("*, clientes(razao_social, cnpj)").eq("tipo_documento", "NFSE")
-    .order("data_emissao", { ascending: false }).limit(5000);
+    .order("data_competencia", { ascending: false }).limit(10000);
   if ($("nCli").value) q = q.eq("cliente_id", $("nCli").value);
-  if ($("nComp").value) q = q.eq("competencia", $("nComp").value);
-  if ($("nPapel").value) q = q.eq("papel", $("nPapel").value);
+  if ($("nIni").value) q = q.gte("data_competencia", $("nIni").value);
+  if ($("nFim").value) q = q.lte("data_competencia", $("nFim").value);
+  if ($("nSit").value === "pendente") q = q.is("baixado_em", null);
+  if ($("nSit").value === "baixada") q = q.not("baixado_em", "is", null);
   if (!$("nCanc").checked) q = q.eq("cancelada", false);
   const { data, error } = await q;
   if (error) return toast(error.message);
-  notas = data;
-  const total = data.reduce((s, n) => s + Number(n.valor_servico || 0), 0);
-  $("nResumo").textContent = `${data.length} nota(s) · valor total ${fmtVal(total)}`;
-  $("tbNotas").innerHTML = data.map((n) => `<tr>
-    <td>${esc(n.clientes?.razao_social)}</td><td>${esc(n.numero)}</td><td>${fmtDia(n.data_emissao)}</td>
-    <td>${esc(n.competencia)}</td>
-    <td>${esc(n.prestador_nome)}<div class="msg">${fmtCnpj(n.prestador_cnpj)}</div></td>
+  const todas = data || [];
+  const cont = { tomador: 0, intermediario: 0, prestador: 0 };
+  todas.forEach((n) => { if (cont[n.papel] !== undefined) cont[n.papel]++; });
+  $("nChips").innerHTML = Object.keys(TIPOS).map((t) =>
+    `<button class="chip ${t === tipoNotas ? "ativo" : ""}" onclick="tipoNotas='${t}';carregarNotas()">${TIPOS[t]}<b>${cont[t]}</b></button>`).join("")
+    + `<button class="chip ${tipoNotas === "" ? "ativo" : ""}" onclick="tipoNotas='';carregarNotas()">Todos os tipos<b>${todas.length}</b></button>`;
+  notas = tipoNotas ? todas.filter((n) => n.papel === tipoNotas) : todas;
+  const total = notas.reduce((s, n) => s + Number(n.valor_servico || 0), 0);
+  const pend = notas.filter((n) => !n.baixado_em && n.storage_path).length;
+  $("nResumo").textContent = `${notas.length} nota(s) · valor total ${fmtVal(total)} · ${pend} aguardando download`;
+  $("tbNotas").innerHTML = notas.map((n) => `<tr>
+    <td>${esc(n.clientes?.razao_social)}</td><td>${TIPOS[n.papel] || n.papel}</td><td>${esc(n.numero)}</td>
+    <td>${fmtDia((n.data_competencia || "") + "T12:00")}</td>
+    <td>${esc(n.prestador_nome)}<div class="msg">${fmtCnpj(n.papel === "prestador" ? n.tomador_cnpj : n.prestador_cnpj)}</div></td>
     <td class="num">${fmtVal(n.valor_servico)}</td>
     <td>${n.iss_retido == null ? "—" : n.iss_retido ? '<span class="tag warn">Sim</span>' : "Não"}</td>
     <td>${n.cancelada ? '<span class="tag err">Cancelada</span>' : '<span class="tag ok">Normal</span>'}</td>
-    <td><button class="btn sec peq" onclick="baixarXml('${n.id}')">XML</button></td></tr>`).join("")
+    <td>${n.baixado_em ? `<span class="msg">baixada ${fmtDia(n.baixado_em)}</span>` : (n.storage_path ? '<span class="tag">Aguardando</span>' : "—")}</td></tr>`).join("")
     || '<tr><td colspan="9" class="msg">Nenhuma nota para esse filtro.</td></tr>';
 }
 
-async function baixarXml(id) {
-  const n = notas.find((x) => x.id === id);
-  const { data, error } = await sb.storage.from("xml-nfse").download(n.storage_path);
-  if (error) return toast(error.message);
-  const a = document.createElement("a"); a.href = URL.createObjectURL(data);
-  a.download = n.chave_acesso + ".xml"; a.click(); URL.revokeObjectURL(a.href);
+async function lerXml(path) {
+  const { data, error } = await sb.storage.from("xml-nfse").download(path);
+  if (error || !data) return null;
+  if (!path.endsWith(".gz")) return await data.text();
+  return await new Response(data.stream().pipeThrough(new DecompressionStream("gzip"))).text();
 }
 
 async function baixarZip() {
-  if (!notas.length) return toast("Filtre as notas primeiro.");
-  const zip = new JSZip(); let feitos = 0;
-  toast(`Montando ZIP com ${notas.length} XML(s)...`, 60000);
-  // Inclui também os eventos (cancelamentos) das notas filtradas
-  const chaves = notas.map((n) => n.chave_acesso);
+  const alvo = notas.filter((n) => n.storage_path && !n.baixado_em);
+  if (!alvo.length) return toast("Nenhuma nota aguardando download neste filtro.");
+  toast(`Montando ZIP com ${alvo.length} nota(s)…`, 120000);
+  // eventos (cancelamentos) das mesmas notas, ainda não baixados
+  const chaves = alvo.map((n) => n.chave_acesso);
   let eventos = [];
   for (let i = 0; i < chaves.length; i += 200) {
-    const { data } = await sb.from("notas").select("*, clientes(razao_social, cnpj)")
-      .eq("tipo_documento", "EVENTO").in("chave_acesso", chaves.slice(i, i + 200));
+    const { data } = await sb.from("notas").select("*, clientes(razao_social, cnpj)").eq("tipo_documento", "EVENTO")
+      .is("baixado_em", null).not("storage_path", "is", null).in("chave_acesso", chaves.slice(i, i + 200));
     eventos = eventos.concat(data || []);
   }
-  const todos = [...notas, ...eventos];
+  const papelDaChave = Object.fromEntries(alvo.map((n) => [n.cliente_id + n.chave_acesso, n.papel]));
+  const zip = new JSZip(); const ok = []; const falhas = [];
+  const todos = [...alvo, ...eventos];
   for (let i = 0; i < todos.length; i += 10) {
     await Promise.all(todos.slice(i, i + 10).map(async (n) => {
-      const { data } = await sb.storage.from("xml-nfse").download(n.storage_path);
-      if (!data) return;
+      const xml = await lerXml(n.storage_path);
+      if (xml == null) { falhas.push(n); return; }
+      const papel = n.tipo_documento === "EVENTO" ? papelDaChave[n.cliente_id + n.chave_acesso] : n.papel;
       const pastaCli = `${nomeArq(n.clientes?.razao_social)} ${n.clientes?.cnpj}`;
       const sub = n.tipo_documento === "EVENTO" ? "eventos/" : "";
-      const nomeXml = n.storage_path.split("/").pop();
-      zip.file(`${pastaCli}/${n.competencia}/${sub}${nomeXml}`, data);
-      feitos++;
+      const nome = n.storage_path.split("/").pop().replace(/\.gz$/, "");
+      zip.file(`${pastaCli}/${n.competencia}/${PASTAS[papel] || "Outras"}/${sub}${nome}`, xml);
+      ok.push(n);
     }));
   }
-  const blob = await zip.generateAsync({ type: "blob" });
+  const blob = await zip.generateAsync({ type: "blob", compression: "DEFLATE" });
   const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-  a.download = `NFSe_${$("nPapel").value || "todas"}_${$("nComp").value || "todas"}.zip`; a.click();
-  toast(`✔ ZIP com ${feitos} arquivo(s) pronto.`);
+  a.download = `NFSe_${(TIPOS[tipoNotas] || "Todos").normalize("NFD").replace(/[\u0300-\u036f]/g, "")}_${$("nIni").value}_a_${$("nFim").value}.zip`;
+  a.click();
+  toast(`✔ ZIP gerado com ${ok.length} arquivo(s).` + (falhas.length ? ` ${falhas.length} não encontrado(s).` : ""), 8000);
+
+  // Libera espaço: apaga os XMLs do servidor e guarda só a linha de controle
+  setTimeout(async () => {
+    if (!confirm(`O arquivo ${a.download} foi salvo no seu computador?\n\nSe sim, os ${ok.length} XML(s) serão apagados do servidor para liberar espaço (fica só o registro de que a nota foi baixada).`)) {
+      toast("Nada foi apagado. As notas continuam aguardando download.", 6000); return;
+    }
+    const paths = ok.map((n) => n.storage_path);
+    for (let i = 0; i < paths.length; i += 100) await sb.storage.from("xml-nfse").remove(paths.slice(i, i + 100));
+    const ids = ok.map((n) => n.id);
+    for (let i = 0; i < ids.length; i += 200) {
+      await sb.from("notas").update({ baixado_em: new Date().toISOString(), baixado_por: perfil.user_id, storage_path: null })
+        .in("id", ids.slice(i, i + 200));
+    }
+    toast(`✔ Espaço liberado: ${ok.length} XML(s) apagados do servidor.`, 6000);
+    carregarNotas();
+  }, 1500);
 }
 
 function exportarLista() {
   if (!notas.length) return toast("Filtre as notas primeiro.");
   const linhas = notas.map((n) => ({
-    "Cliente": n.clientes?.razao_social, "CNPJ Cliente": fmtCnpj(n.clientes?.cnpj), "Papel": n.papel,
-    "Número": n.numero, "Emissão": fmtDia(n.data_emissao), "Competência": n.competencia,
-    "Prestador": n.prestador_nome, "CNPJ Prestador": fmtCnpj(n.prestador_cnpj), "Município": n.municipio,
-    "Valor Serviço": Number(n.valor_servico || 0), "Valor Líquido": Number(n.valor_liquido || 0),
+    "Cliente": n.clientes?.razao_social, "CNPJ Cliente": fmtCnpj(n.clientes?.cnpj), "Tipo": TIPOS[n.papel] || n.papel,
+    "Número": n.numero, "Emissão": fmtDia(n.data_emissao), "Competência": fmtDia((n.data_competencia || "") + "T12:00"),
+    "Prestador": n.prestador_nome, "CNPJ Prestador": fmtCnpj(n.prestador_cnpj), "CNPJ Tomador": fmtCnpj(n.tomador_cnpj),
+    "Município": n.municipio, "Valor Serviço": Number(n.valor_servico || 0), "Valor Líquido": Number(n.valor_liquido || 0),
     "ISS Retido": n.iss_retido == null ? "" : n.iss_retido ? "Sim" : "Não",
-    "Cancelada": n.cancelada ? "Sim" : "Não", "Chave de Acesso": n.chave_acesso,
+    "Cancelada": n.cancelada ? "Sim" : "Não", "Baixada em": n.baixado_em ? fmtDia(n.baixado_em) : "", "Chave de Acesso": n.chave_acesso,
   }));
   const ws = XLSX.utils.json_to_sheet(linhas);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "NFS-e");
-  XLSX.writeFile(wb, `NFSe_${$("nComp").value || "todas"}.xlsx`);
+  XLSX.writeFile(wb, `NFSe_${$("nIni").value}_a_${$("nFim").value}.xlsx`);
 }
 
 // ---------------- USUÁRIOS ----------------
