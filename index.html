@@ -69,6 +69,13 @@
   .resumo b{display:block;font-size:20px}
   .resumo span{font-size:12px;color:var(--mut)}
   label.campo{display:flex;flex-direction:column;font-size:12px;color:var(--mut);gap:3px}
+  .cod{display:inline-block;padding:1px 7px;border-radius:5px;font-weight:700;font-variant-numeric:tabular-nums}
+  .cod.declarar{background:#fbe7e5;color:#b42318;border:1px solid #f3b8b1}
+  .cod.dispensado{background:#e3f4ea;color:#14713c;border:1px solid #b7e1c6}
+  .cod.semref{background:#eef1f4;color:var(--mut);border:1px dashed #c5ccd4}
+  .reg{display:inline-block;margin-left:6px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:700;vertical-align:1px}
+  .reg.sn{background:#e8f0fb;color:#1f4e79;border:1px solid #c3d6ee}
+  .reg.n{background:#f4ecfb;color:#5b2a86;border:1px solid #dcc8ee}
   .desc-trib { max-width: 220px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 </style>
 </head>
@@ -171,9 +178,18 @@
           <option value="baixada">Já baixadas</option>
           <option value="">Todas</option>
         </select></label>
+      <label class="campo">REINF
+        <select id="nReinf" onchange="carregarNotas()">
+          <option value="">Todas</option>
+          <option value="declarar">A declarar (vermelho)</option>
+          <option value="dispensado">Dispensadas (verde)</option>
+          <option value="semref">Fora da tabela (cinza)</option>
+        </select></label>
       <label class="chk" style="margin-top:14px"><input type="checkbox" id="nCanc"> incluir canceladas</label>
       <button class="btn sec" style="margin-top:14px" onclick="carregarNotas()">Filtrar</button>
       <span class="espaco"></span>
+      <label class="btn sec so-master" style="margin-top:14px;display:inline-block" title="Planilha no modelo Reinf_Codigos: dispensados nas colunas A-C, a declarar nas colunas F-I">Atualizar tabela REINF
+        <input type="file" accept=".xlsx,.xls" class="oculto" onchange="importarReinf(this)"></label>
       <button class="btn sec" style="margin-top:14px" onclick="exportarLista()">Exportar lista (Excel)</button>
       <button class="btn" style="margin-top:14px" onclick="baixarZip()">Baixar XML + PDF (ZIP)</button>
     </div>
@@ -349,7 +365,7 @@ async function iniciar() {
   const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   $("bIni").value = $("nIni").value = iso(ini);
   $("bFim").value = $("nFim").value = iso(fim);
-  await Promise.all([carregarClientes(), carregarCerts()]);
+  await Promise.all([carregarClientes(), carregarCerts(), carregarReinf()]);
   carregarUltimoLote();
 }
 
@@ -666,14 +682,16 @@ async function carregarNotas() {
     `<button class="chip ${t === tipoNotas ? "ativo" : ""}" onclick="tipoNotas='${t}';carregarNotas()">${TIPOS[t]}<b>${cont[t]}</b></button>`).join("")
     + `<button class="chip ${tipoNotas === "" ? "ativo" : ""}" onclick="tipoNotas='';carregarNotas()">Todos os tipos<b>${todas.length}</b></button>`;
   notas = tipoNotas ? todas.filter((n) => n.papel === tipoNotas) : todas;
+  if ($("nReinf").value) notas = notas.filter((n) => situacaoReinf(n.cod_trib_nacional) === $("nReinf").value);
+  const aDeclarar = notas.filter((n) => situacaoReinf(n.cod_trib_nacional) === "declarar").length;
   const total = notas.reduce((s, n) => s + Number(n.valor_servico || 0), 0);
   const pend = notas.filter((n) => !n.baixado_em && n.storage_path).length;
-  $("nResumo").textContent = `${notas.length} nota(s) · valor total ${fmtVal(total)} · ${pend} aguardando download`;
+  $("nResumo").textContent = `${notas.length} nota(s) · valor total ${fmtVal(total)} · ${pend} aguardando download · ${aDeclarar} a declarar na REINF`;
   $("tbNotas").innerHTML = notas.map((n) => `<tr>
     <td>${esc(n.clientes?.razao_social)}</td><td>${TIPOS[n.papel] || n.papel}</td><td>${esc(n.numero)}</td>
     <td>${fmtDia((n.data_competencia || "") + "T12:00")}</td>
-    <td title="${esc(n.desc_trib_nacional || "")}">${n.cod_trib_nacional ? `<b>${fmtCodTrib(n.cod_trib_nacional)}</b><div class="msg desc-trib">${esc(n.desc_trib_nacional || "")}</div>` : "—"}</td>
-    <td>${esc(n.prestador_nome)}<div class="msg">${fmtCnpj(n.papel === "prestador" ? n.tomador_cnpj : n.prestador_cnpj)}</div></td>
+    <td title="${esc(dicaReinf(n))}">${n.cod_trib_nacional ? `<span class="cod ${situacaoReinf(n.cod_trib_nacional)}">${fmtCodTrib(n.cod_trib_nacional)}</span><div class="msg desc-trib">${esc(n.desc_trib_nacional || "")}</div>` : "—"}</td>
+    <td>${esc(n.prestador_nome)}${tagRegime(n.op_simples)}<div class="msg">${fmtCnpj(n.papel === "prestador" ? n.tomador_cnpj : n.prestador_cnpj)}</div></td>
     <td class="num">${fmtVal(n.valor_servico)}</td>
     <td>${n.iss_retido == null ? "—" : n.iss_retido ? '<span class="tag warn">Sim</span>' : "Não"}</td>
     <td>${n.cancelada ? '<span class="tag err">Cancelada</span>' : '<span class="tag ok">Normal</span>'}</td>
@@ -687,7 +705,7 @@ async function carregarNotas() {
 let completando = false;
 async function completarCodigos(lista) {
   if (completando || !pode("notas")) return;
-  const faltam = lista.filter((n) => !n.cod_trib_nacional && n.storage_path).slice(0, 300);
+  const faltam = lista.filter((n) => (!n.cod_trib_nacional || n.op_simples == null) && n.storage_path).slice(0, 3000);
   if (!faltam.length) return;
   completando = true;
   let mudou = 0;
@@ -696,9 +714,10 @@ async function completarCodigos(lista) {
       const xml = await lerXml(n.storage_path);
       if (!xml) return;
       const d = dadosNfse(xml);
-      if (!d.codTribNac) return;
-      const { error } = await sb.from("notas").update({ cod_trib_nacional: d.codTribNac, desc_trib_nacional: d.descTribNac || null }).eq("id", n.id);
-      if (!error) { n.cod_trib_nacional = d.codTribNac; n.desc_trib_nacional = d.descTribNac; mudou++; }
+      const campos = { op_simples: d.opSimp || "0" };
+      if (d.codTribNac) Object.assign(campos, { cod_trib_nacional: d.codTribNac, desc_trib_nacional: d.descTribNac || null });
+      const { error } = await sb.from("notas").update(campos).eq("id", n.id);
+      if (!error) { Object.assign(n, campos); mudou++; }
     }));
   }
   completando = false;
@@ -788,6 +807,9 @@ function exportarLista() {
     "Número": n.numero, "Emissão": fmtDia(n.data_emissao), "Competência": fmtDia((n.data_competencia || "") + "T12:00"),
     "Prestador": n.prestador_nome, "CNPJ Prestador": fmtCnpj(n.prestador_cnpj), "CNPJ Tomador": fmtCnpj(n.tomador_cnpj),
     "Cód. Trib. Nacional": fmtCodTrib(n.cod_trib_nacional), "Descrição Trib. Nacional": n.desc_trib_nacional || "",
+    "REINF": { declarar: "Declarar", dispensado: "Dispensado", semref: "Fora da tabela" }[situacaoReinf(n.cod_trib_nacional)],
+    "Natureza REINF": reinf[itemLc(n.cod_trib_nacional)]?.codigo_reinf || "",
+    "Regime do prestador": { "1": "Normal", "2": "Simples Nacional (MEI)", "3": "Simples Nacional" }[n.op_simples] || "",
     "Município": n.municipio, "Valor Serviço": Number(n.valor_servico || 0), "Valor Líquido": Number(n.valor_liquido || 0),
     "ISS Retido": n.iss_retido == null ? "" : n.iss_retido ? "Sim" : "Não",
     "Cancelada": n.cancelada ? "Sim" : "Não", "Baixada em": n.baixado_em ? fmtDia(n.baixado_em) : "", "Chave de Acesso": n.chave_acesso,
@@ -795,6 +817,63 @@ function exportarLista() {
   const ws = XLSX.utils.json_to_sheet(linhas);
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "NFS-e");
   XLSX.writeFile(wb, `NFSe_${$("nIni").value}_a_${$("nFim").value}.xlsx`);
+}
+
+// ---------------- REINF e regime do prestador ----------------
+let reinf = {};
+async function carregarReinf() {
+  const { data, error } = await sb.from("reinf_codigos").select("*");
+  if (error) return toast("Tabela REINF: " + error.message);
+  reinf = Object.fromEntries((data || []).map((r) => [r.item, r]));
+}
+// item da LC 116 = 4 primeiros dígitos do código de tributação nacional (170101 -> 17.01)
+function itemLc(cod) { const d = String(cod || "").replace(/\D/g, ""); return d.length >= 4 ? `${d.slice(0, 2)}.${d.slice(2, 4)}` : ""; }
+function situacaoReinf(cod) { return reinf[itemLc(cod)]?.situacao || "semref"; }
+function dicaReinf(n) {
+  if (!n.cod_trib_nacional) return "";
+  const it = itemLc(n.cod_trib_nacional), r = reinf[it];
+  const partes = [r ? (r.situacao === "declarar" ? "DECLARAR na REINF" : "DISPENSADO da REINF") : "Item fora da tabela REINF", "item " + it];
+  if (r?.codigo_reinf) partes.push("natureza " + r.codigo_reinf);
+  if (r?.observacao) partes.push(r.observacao);
+  if (n.desc_trib_nacional) partes.push(n.desc_trib_nacional);
+  return partes.join(" · ");
+}
+function tagRegime(op) {
+  if (op === "1") return '<span class="reg n" title="Regime normal (não optante do Simples)">N</span>';
+  if (op === "2") return '<span class="reg sn" title="Simples Nacional - MEI">S.N</span>';
+  if (op === "3") return '<span class="reg sn" title="Simples Nacional - ME/EPP">S.N</span>';
+  return "";
+}
+
+// Master: atualiza a tabela a partir da planilha (dispensados em A-C, a declarar em F-I)
+async function importarReinf(input) {
+  const arq = input.files[0]; input.value = ""; if (!arq) return;
+  const wb = XLSX.read(await arq.arrayBuffer());
+  const linhas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: false, defval: "" });
+  const itens = (v) => String(v || "").split("/").map((p) => p.trim().match(/^(\d{1,2})\.(\d{1,2})$/))
+    .filter(Boolean).map((m) => `${m[1].padStart(2, "0")}.${m[2].padStart(2, "0")}`);
+  const reg = {}; let conflito = false;
+  const add = (it, situacao, nat, cod, obs) => {
+    const r = reg[it] ||= { item: it, situacao, natureza: [], codigo_reinf: [], observacao: [] };
+    if (r.situacao !== situacao) { conflito = true; r.situacao = "declarar"; } // na dúvida, declarar
+    [["natureza", nat], ["codigo_reinf", cod], ["observacao", obs]].forEach(([k, v]) => {
+      v = String(v || "").trim(); if (v && v !== "-" && !r[k].includes(v)) r[k].push(v);
+    });
+  };
+  linhas.slice(3).forEach((l) => {
+    itens(l[1]).forEach((it) => add(it, "dispensado", l[0], "", l[2]));
+    itens(l[6]).forEach((it) => add(it, "declarar", l[5], l[7], l[8]));
+  });
+  const registros = Object.values(reg).map((r) => ({ ...r, natureza: r.natureza.join(" | ") || null,
+    codigo_reinf: r.codigo_reinf.join(" | ") || null, observacao: r.observacao.join(" | ") || null }));
+  if (!registros.length) return toast("Nenhum item encontrado. Use o modelo: dispensados nas colunas A-C e a declarar nas colunas F-I.", 8000);
+  const del = await sb.from("reinf_codigos").delete().neq("item", "");
+  if (del.error) return toast("✖ " + del.error.message);
+  const { error } = await sb.from("reinf_codigos").insert(registros);
+  if (error) return toast("✖ " + error.message);
+  const d = registros.filter((r) => r.situacao === "declarar").length;
+  toast(`✔ Tabela REINF atualizada: ${d} itens a declarar e ${registros.length - d} dispensados.` + (conflito ? " Atenção: havia item nas duas listas; ficou como a declarar." : ""), 8000);
+  await carregarReinf(); carregarNotas();
 }
 
 // ---------------- DANFSe (PDF a partir do XML da NFS-e nacional) ----------------
