@@ -103,6 +103,7 @@
   <button data-aba="clientes">Clientes</button>
   <button data-aba="certificados">Certificados</button>
   <button data-aba="historico">Histórico</button>
+  <button data-aba="reinf">Tabela REINF</button>
   <button data-aba="usuarios" class="so-master">Usuários</button>
 </nav>
 <main>
@@ -188,8 +189,6 @@
       <label class="chk" style="margin-top:14px"><input type="checkbox" id="nCanc"> incluir canceladas</label>
       <button class="btn sec" style="margin-top:14px" onclick="carregarNotas()">Filtrar</button>
       <span class="espaco"></span>
-      <label class="btn sec so-master" style="margin-top:14px;display:inline-block" title="Planilha no modelo Reinf_Codigos: dispensados nas colunas A-C, a declarar nas colunas F-I">Atualizar tabela REINF
-        <input type="file" accept=".xlsx,.xls" class="oculto" onchange="importarReinf(this)"></label>
       <button class="btn sec" style="margin-top:14px" onclick="exportarLista()">Exportar lista (Excel)</button>
       <button class="btn" style="margin-top:14px" onclick="baixarZip()">Baixar XML + PDF (ZIP)</button>
     </div>
@@ -227,6 +226,37 @@
     <table>
       <thead><tr><th>Apelido</th><th>Titular</th><th>CNPJ</th><th>Validade</th><th>Uso</th></tr></thead>
       <tbody id="tbCerts"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= TABELA REINF ================= -->
+<section id="aba-reinf" class="oculto">
+  <div class="card">
+    <div class="aviso">Base de classificação da REINF por item da LC 116 (os 4 primeiros dígitos do código de tributação nacional).
+      Toda nota nova usa esta base para ficar <b style="color:#b42318">vermelha</b> (declarar) ou <b style="color:#14713c">verde</b> (dispensada).
+      Os itens que aparecem nas notas e ainda não foram classificados ficam no topo, em amarelo: é só escolher uma das opções.</div>
+    <div class="linha">
+      <input id="rBusca" placeholder="Buscar item, descrição, natureza ou observação" oninput="renderReinf()" style="min-width:300px">
+      <select id="rFiltro" onchange="renderReinf()">
+        <option value="">Todos os itens</option>
+        <option value="pendente">Sem classificação</option>
+        <option value="declarar">A declarar</option>
+        <option value="dispensado">Dispensados</option>
+      </select>
+      <span class="espaco"></span>
+      <input id="rNovoItem" placeholder="Item (ex.: 17.12)" style="width:140px">
+      <select id="rNovoSit"><option value="dispensado">Dispensado</option><option value="declarar">Declarar</option></select>
+      <button class="btn" onclick="novoItemReinf()">Adicionar item</button>
+      <label class="btn sec" style="display:inline-block" title="Modelo Reinf_Codigos: dispensados nas colunas A-C, a declarar nas colunas F-I. Só acrescenta e atualiza; não apaga nada.">Importar planilha
+        <input type="file" accept=".xlsx,.xls" class="oculto" onchange="importarReinf(this)"></label>
+    </div>
+    <div class="msg" id="rResumo" style="margin-top:8px;max-width:none"></div>
+  </div>
+  <div class="tabela">
+    <table>
+      <thead><tr><th>Item</th><th>Descrição (das notas)</th><th>Notas</th><th>Situação</th><th>Natureza REINF</th><th>Observação</th><th>Atualizado</th><th></th></tr></thead>
+      <tbody id="tbReinf"></tbody>
     </table>
   </div>
 </section>
@@ -296,7 +326,7 @@ function toast(t, ms = 4000) {
 const DOMINIO_LOGIN = "captura.fag";
 const loginDe = (nome) => String(nome||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"");
 let perfil = null;
-const PERMS = { buscar: "Buscar", notas: "Notas", clientes: "Clientes", certificados: "Certificados", historico: "Histórico" };
+const PERMS = { buscar: "Buscar", notas: "Notas", clientes: "Clientes", certificados: "Certificados", historico: "Histórico", reinf: "Tabela REINF" };
 const pode = (aba) => perfil?.papel === "master" || perfil?.permissoes?.[aba] === true;
 
 function aplicarPermissoes() {
@@ -342,6 +372,7 @@ document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
   if (b.dataset.aba === "notas") carregarNotas();
   if (b.dataset.aba === "buscar") carregarUltimoLote();
   if (b.dataset.aba === "usuarios") carregarUsuarios();
+  if (b.dataset.aba === "reinf") carregarAbaReinf();
 });
 
 async function carregarPerfil(user) {
@@ -867,13 +898,77 @@ async function importarReinf(input) {
   const registros = Object.values(reg).map((r) => ({ ...r, natureza: r.natureza.join(" | ") || null,
     codigo_reinf: r.codigo_reinf.join(" | ") || null, observacao: r.observacao.join(" | ") || null }));
   if (!registros.length) return toast("Nenhum item encontrado. Use o modelo: dispensados nas colunas A-C e a declarar nas colunas F-I.", 8000);
-  const del = await sb.from("reinf_codigos").delete().neq("item", "");
-  if (del.error) return toast("✖ " + del.error.message);
-  const { error } = await sb.from("reinf_codigos").insert(registros);
+  const agora = new Date().toISOString();
+  registros.forEach((r) => { r.atualizado_por = perfil.nome; r.atualizado_em = agora; });
+  const { error } = await sb.from("reinf_codigos").upsert(registros, { onConflict: "item" });
   if (error) return toast("✖ " + error.message);
   const d = registros.filter((r) => r.situacao === "declarar").length;
-  toast(`✔ Tabela REINF atualizada: ${d} itens a declarar e ${registros.length - d} dispensados.` + (conflito ? " Atenção: havia item nas duas listas; ficou como a declarar." : ""), 8000);
-  await carregarReinf(); carregarNotas();
+  toast(`✔ Planilha mesclada na base: ${d} itens a declarar e ${registros.length - d} dispensados (itens que não estavam na planilha foram mantidos).` + (conflito ? " Atenção: havia item nas duas listas; ficou como a declarar." : ""), 8000);
+  await carregarReinf(); carregarAbaReinf();
+}
+
+// ---------------- ABA TABELA REINF ----------------
+let itensNotas = {};
+async function carregarAbaReinf() {
+  const [, vis] = await Promise.all([carregarReinf(), sb.from("reinf_itens_notas").select("*")]);
+  if (vis.error) return toast("✖ " + vis.error.message);
+  itensNotas = Object.fromEntries((vis.data || []).map((v) => [v.item, v]));
+  renderReinf();
+}
+function normItem(v) {
+  v = String(v || "").trim(); if (/^\d{2}\.?\d{2}\.?\d{2}$/.test(v)) v = v.replace(/\./g, "").slice(0, 4); // código completo -> item
+  const m = String(v || "").trim().match(/^(\d{1,2})[.,]?(\d{2})$/) || String(v || "").trim().match(/^(\d{1,2})\.(\d{1,2})$/);
+  return m ? `${m[1].padStart(2, "0")}.${m[2].padStart(2, "0")}` : "";
+}
+function renderReinf() {
+  const q = $("rBusca").value.toLowerCase(), f = $("rFiltro").value;
+  const itens = [...new Set([...Object.keys(reinf), ...Object.keys(itensNotas)])].map((it) => ({
+    item: it, r: reinf[it], v: itensNotas[it], sit: reinf[it]?.situacao || "pendente",
+  }));
+  const pend = itens.filter((x) => x.sit === "pendente");
+  $("rResumo").textContent = `${itens.length - pend.length} itens classificados (${itens.filter((x) => x.sit === "declarar").length} a declarar, ` +
+    `${itens.filter((x) => x.sit === "dispensado").length} dispensados) · ${pend.length} item(ns) das notas sem classificação ` +
+    `(${pend.reduce((s, x) => s + (x.v?.qtd_notas || 0), 0)} notas em cinza)`;
+  const lista = itens.filter((x) => (!f || x.sit === f) && (!q || [x.item, x.v?.descricao, x.r?.codigo_reinf, x.r?.observacao, x.r?.natureza]
+    .some((t) => String(t || "").toLowerCase().includes(q))))
+    .sort((a, b) => (a.sit === "pendente" ? 0 : 1) - (b.sit === "pendente" ? 0 : 1) || a.item.localeCompare(b.item));
+  $("tbReinf").innerHTML = lista.map(({ item, r, v, sit }) => `<tr style="${sit === "pendente" ? "background:#fff8e6" : ""}">
+    <td><span class="cod ${sit === "pendente" ? "semref" : sit}">${item}</span></td>
+    <td class="msg" style="max-width:320px">${esc(v?.descricao || "—")}</td>
+    <td class="num">${v?.qtd_notas || 0}</td>
+    <td>${sit === "pendente"
+      ? `<button class="btn peq" style="background:#14713c;border-color:#14713c" onclick="salvarReinf('${item}', {situacao:'dispensado'})">Dispensado</button>
+         <button class="btn peq" style="background:#b42318;border-color:#b42318" onclick="salvarReinf('${item}', {situacao:'declarar'})">Declarar</button>`
+      : `<select onchange="salvarReinf('${item}', {situacao:this.value})">
+           <option value="declarar" ${sit === "declarar" ? "selected" : ""}>Declarar</option>
+           <option value="dispensado" ${sit === "dispensado" ? "selected" : ""}>Dispensado</option></select>`}</td>
+    <td>${r ? `<input value="${esc(r.codigo_reinf || "")}" placeholder="ex.: 15044" style="width:130px" onchange="salvarReinf('${item}', {codigo_reinf:this.value.trim()||null})">` : ""}</td>
+    <td>${r ? `<input value="${esc(r.observacao || "")}" placeholder="Anotação" style="min-width:220px" onchange="salvarReinf('${item}', {observacao:this.value.trim()||null})">` : ""}</td>
+    <td class="msg">${r ? `${fmtDia(r.atualizado_em)}${r.atualizado_por ? " · " + esc(r.atualizado_por) : ""}` : ""}</td>
+    <td>${r ? `<button class="btn sec peq" title="Tirar da base (volta a ficar cinza)" onclick="excluirReinf('${item}')">Remover</button>` : ""}</td>
+  </tr>`).join("") || '<tr><td colspan="8" class="msg">Nada encontrado.</td></tr>';
+}
+async function salvarReinf(item, campos) {
+  const atual = reinf[item];
+  const reg = { item, situacao: campos.situacao || atual?.situacao || "dispensado", ...campos,
+    atualizado_por: perfil.nome, atualizado_em: new Date().toISOString() };
+  const { error } = await sb.from("reinf_codigos").upsert(reg, { onConflict: "item" });
+  if (error) return toast("✖ " + error.message);
+  toast(`✔ Item ${item} salvo.`, 2500);
+  await carregarReinf(); renderReinf();
+}
+async function novoItemReinf() {
+  const it = normItem($("rNovoItem").value);
+  if (!it) return toast("Informe o item no formato 17.12 (ou os 4 primeiros dígitos do código, ex.: 1712).");
+  if (reinf[it] && !confirm(`O item ${it} já está na base como "${reinf[it].situacao}". Trocar para "${$("rNovoSit").value}"?`)) return;
+  await salvarReinf(it, { situacao: $("rNovoSit").value });
+  $("rNovoItem").value = "";
+}
+async function excluirReinf(item) {
+  if (!confirm(`Tirar o item ${item} da base? As notas com esse item voltam a ficar cinza.`)) return;
+  const { error } = await sb.from("reinf_codigos").delete().eq("item", item);
+  if (error) return toast("✖ " + error.message);
+  await carregarReinf(); renderReinf();
 }
 
 // ---------------- DANFSe (PDF a partir do XML da NFS-e nacional) ----------------
