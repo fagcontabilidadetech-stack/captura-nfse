@@ -770,6 +770,46 @@ async function carregarLog() {
     <td>${l.nsu_inicial ?? ""} → ${l.nsu_final ?? ""}</td><td class="num">${l.qtd_docs ?? 0}</td>
     <td>${tagStatus({ ultimo_status: l.status })}</td><td class="msg">${esc(l.mensagem)}</td></tr>`).join("");
 }
+
+// ---------------- CADASTRO MANUAL DE CLIENTE (Master) ----------------
+function cnpjValido(c) {
+  if (!/^\d{14}$/.test(c) || /^(\d)\1+$/.test(c)) return false;
+  const dv = (base) => {
+    let soma = 0, peso = base.length - 7;
+    for (const n of base) { soma += Number(n) * peso--; if (peso < 2) peso = 9; }
+    const r = soma % 11; return r < 2 ? 0 : 11 - r;
+  };
+  const d1 = dv(c.slice(0, 12)), d2 = dv(c.slice(0, 12) + d1);
+  return c.endsWith(`${d1}${d2}`);
+}
+
+(function montarCadastroCliente() {
+  const div = document.createElement("div");
+  div.className = "linha so-master"; div.style.marginTop = "12px";
+  div.innerHTML = `<b>Novo cliente:</b>
+    <input id="ncNome" placeholder="Razão social" style="min-width:280px">
+    <input id="ncCnpj" placeholder="CNPJ" style="width:180px" inputmode="numeric"
+      oninput="this.value = fmtCnpj(digitos(this.value).slice(0, 14)) || digitos(this.value)">
+    <select id="ncAcesso"><option value="procuracao">Procuração (e-CNPJ FAG)</option><option value="certificado">Certificado próprio</option></select>
+    <button class="btn" onclick="cadastrarCliente()">Cadastrar</button>
+    <span class="msg" style="max-width:none">Para vários de uma vez, use a planilha: ela só adiciona CNPJs novos e atualiza os que já existem, sem apagar ninguém.</span>`;
+  document.querySelector("#aba-clientes .card").appendChild(div);
+})();
+
+async function cadastrarCliente() {
+  const nome = $("ncNome").value.trim(), cnpj = digitos($("ncCnpj").value);
+  if (!nome) return toast("Informe a razão social.");
+  if (!cnpjValido(cnpj)) return toast("CNPJ inválido. Confira os números.");
+  if (clientes.some((c) => c.cnpj === cnpj)) return toast("Esse CNPJ já está cadastrado.");
+  let tipo = $("ncAcesso").value, certificado_id = null;
+  const cert = certificados.find((c) => !c.is_escritorio && c.cnpj.slice(0, 8) === cnpj.slice(0, 8));
+  if (cert) { certificado_id = cert.id; tipo = "certificado"; }
+  const { error } = await sb.from("clientes").insert({ razao_social: nome, cnpj, tipo_acesso: tipo, certificado_id });
+  if (error) return toast("Erro ao cadastrar: " + error.message);
+  $("ncNome").value = ""; $("ncCnpj").value = "";
+  toast(`✔ ${nome} cadastrado.` + (cert ? " Certificado próprio vinculado automaticamente." : ""), 6000);
+  carregarClientes();
+}
 </script>
 </body>
 </html>
