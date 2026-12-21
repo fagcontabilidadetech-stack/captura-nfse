@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Captura NFS-e · FAG Serviços Contábeis</title>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root{
+    --bg:#f4f6f8; --card:#fff; --tx:#1d2733; --mut:#67737f; --bd:#dfe4ea;
+    --pri:#1f4e79; --pri2:#2d6aa3; --ok:#1e8a4c; --warn:#b7791f; --err:#c0392b;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--tx);font-size:14px}
+  header{background:var(--pri);color:#fff;padding:14px 24px;display:flex;align-items:center;justify-content:space-between}
+  header h1{font-size:18px;margin:0;font-weight:600}
+  header small{opacity:.8}
+  nav{display:flex;gap:4px;padding:0 24px;background:#fff;border-bottom:1px solid var(--bd)}
+  nav button{border:0;background:none;padding:12px 16px;cursor:pointer;font-size:14px;color:var(--mut);border-bottom:3px solid transparent}
+  nav button.ativo{color:var(--pri);border-bottom-color:var(--pri);font-weight:600}
+  main{padding:20px 24px;max-width:1400px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:16px;margin-bottom:16px}
+  .linha{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .espaco{flex:1}
+  input,select{padding:8px 10px;border:1px solid var(--bd);border-radius:6px;font-size:14px;background:#fff}
+  button.btn{padding:8px 14px;border-radius:6px;border:1px solid var(--pri);background:var(--pri);color:#fff;cursor:pointer;font-size:14px}
+  button.btn:hover{background:var(--pri2)}
+  button.sec{background:#fff;color:var(--pri)}
+  button.sec:hover{background:#eef3f8}
+  button.peq{padding:4px 9px;font-size:12px}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  table{width:100%;border-collapse:collapse}
+  th,td{text-align:left;padding:8px;border-bottom:1px solid var(--bd);vertical-align:middle}
+  th{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.03em;background:#fafbfc;position:sticky;top:0}
+  td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .tag{display:inline-block;padding:2px 8px;border-radius:20px;font-size:12px;background:#eef1f4;color:var(--mut)}
+  .tag.ok{background:#e3f4ea;color:var(--ok)} .tag.warn{background:#fdf3e1;color:var(--warn)} .tag.err{background:#fbe7e5;color:var(--err)}
+  .msg{font-size:12px;color:var(--mut);max-width:380px}
+  .tabela{max-height:62vh;overflow:auto;border:1px solid var(--bd);border-radius:8px}
+  #login{max-width:360px;margin:80px auto}
+  #login input{width:100%;margin-bottom:10px}
+  .oculto{display:none!important}
+  body:not(.master) .so-master{display:none!important}
+  .barra{height:8px;background:#e6ebf0;border-radius:6px;overflow:hidden;margin-top:8px}
+  .barra div{height:100%;background:var(--ok);width:0;transition:width .3s}
+  .aviso{font-size:13px;padding:10px 12px;border-radius:8px;background:#eef3f8;color:var(--pri);margin-bottom:12px}
+  #toast{position:fixed;bottom:20px;right:20px;background:var(--tx);color:#fff;padding:12px 16px;border-radius:8px;max-width:420px;opacity:0;transition:opacity .3s;pointer-events:none}
+  #toast.on{opacity:1}
+  label.chk{display:flex;gap:6px;align-items:center;color:var(--mut)}
+</style>
+</head>
+<body>
+
+<header>
+  <div><h1>Captura NFS-e · Ambiente Nacional</h1><small>FAG Serviços Contábeis</small></div>
+  <div id="usuario" class="linha oculto"><span id="emailUser"></span><button class="btn sec peq" onclick="sair()">Sair</button></div>
+</header>
+
+<!-- ================= LOGIN ================= -->
+<div id="login" class="card">
+  <h3 style="margin-top:0">Entrar</h3>
+  <input id="lUser" placeholder="Usuário (ex.: Gustavo)" autocomplete="username">
+  <input id="lSenha" type="password" inputmode="numeric" maxlength="6" placeholder="PIN de 6 números"
+         autocomplete="current-password" onkeydown="if(event.key==='Enter')entrar()">
+  <button class="btn" style="width:100%" onclick="entrar()">Entrar</button>
+  <p class="msg" id="lErro"></p>
+</div>
+
+<div id="app" class="oculto">
+<nav>
+  <button data-aba="clientes" class="ativo">Clientes</button>
+  <button data-aba="notas">Notas</button>
+  <button data-aba="certificados" class="so-master">Certificados</button>
+  <button data-aba="historico">Histórico</button>
+  <button data-aba="usuarios" class="so-master">Usuários</button>
+</nav>
+<main>
+
+<!-- ================= CLIENTES ================= -->
+<section id="aba-clientes">
+  <div class="card">
+    <div class="linha">
+      <input id="fCli" placeholder="Buscar por nome ou CNPJ" oninput="renderClientes()" style="min-width:260px">
+      <select id="fStatus" onchange="renderClientes()">
+        <option value="">Todos os status</option>
+        <option value="OK">OK</option><option value="SEM_NOVAS">Sem novas</option>
+        <option value="ERRO">Com erro</option><option value="NUNCA">Nunca consultado</option>
+      </select>
+      <span class="espaco"></span>
+      <button class="btn sec so-master" onclick="baixarModelo()">Baixar modelo da planilha</button>
+      <label class="btn sec so-master" style="display:inline-block">Importar planilha
+        <input type="file" accept=".xlsx,.xls,.csv" class="oculto" onchange="importarPlanilha(this)">
+      </label>
+      <button class="btn" id="btnTodos" onclick="puxarTodos()">Puxar notas de todos</button>
+      <button class="btn sec oculto" id="btnParar" onclick="parar=true">Parar</button>
+    </div>
+    <div id="progresso" class="oculto">
+      <div class="barra"><div id="barra"></div></div>
+      <div class="msg" id="progTxt" style="margin-top:6px"></div>
+    </div>
+  </div>
+  <div class="tabela">
+    <table>
+      <thead><tr>
+        <th>Cliente</th><th>CNPJ</th><th>Acesso</th><th>Último NSU</th>
+        <th>Última consulta</th><th>Status</th><th></th>
+      </tr></thead>
+      <tbody id="tbClientes"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= NOTAS ================= -->
+<section id="aba-notas" class="oculto">
+  <div class="card">
+    <div class="linha">
+      <select id="nCli" style="min-width:280px"><option value="">Todos os clientes</option></select>
+      <input id="nComp" type="month">
+      <select id="nPapel">
+        <option value="tomador">Tomadas</option>
+        <option value="prestador">Prestadas</option>
+        <option value="">Todas</option>
+      </select>
+      <label class="chk"><input type="checkbox" id="nCanc"> incluir canceladas</label>
+      <button class="btn sec" onclick="carregarNotas()">Filtrar</button>
+      <span class="espaco"></span>
+      <button class="btn sec" onclick="exportarLista()">Exportar lista (Excel)</button>
+      <button class="btn" onclick="baixarZip()">Baixar XMLs (ZIP)</button>
+    </div>
+    <div class="msg" id="nResumo" style="margin-top:8px"></div>
+  </div>
+  <div class="tabela">
+    <table>
+      <thead><tr>
+        <th>Cliente</th><th>Nº</th><th>Emissão</th><th>Competência</th><th>Prestador</th>
+        <th>Valor</th><th>ISS retido</th><th>Situação</th><th></th>
+      </tr></thead>
+      <tbody id="tbNotas"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= CERTIFICADOS ================= -->
+<section id="aba-certificados" class="oculto">
+  <div class="card">
+    <div class="aviso">
+      O <b>e-CNPJ A1 da FAG</b> é usado para todos os clientes com acesso por <b>procuração</b>.
+      O certificado A1 de um cliente é vinculado sozinho aos clientes com a mesma raiz de CNPJ.
+      A senha fica criptografada e ninguém da equipe consegue vê-la depois.
+    </div>
+    <div class="linha">
+      <input type="file" id="cArq" accept=".pfx,.p12">
+      <input type="password" id="cSenha" placeholder="Senha do certificado">
+      <input id="cApelido" placeholder="Apelido (opcional)">
+      <label class="chk"><input type="checkbox" id="cEsc"> É o e-CNPJ do escritório (procurações)</label>
+      <button class="btn" onclick="enviarCertificado()">Enviar certificado</button>
+    </div>
+  </div>
+  <div class="tabela">
+    <table>
+      <thead><tr><th>Apelido</th><th>Titular</th><th>CNPJ</th><th>Validade</th><th>Uso</th></tr></thead>
+      <tbody id="tbCerts"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= USUÁRIOS (MASTER) ================= -->
+<section id="aba-usuarios" class="oculto">
+  <div class="card">
+    <div class="aviso">O login de cada pessoa é o nome sem acento e sem espaço (ex.: <b>waleska</b>). O PIN tem 6 números
+      e é digitado aqui por você; ninguém consegue ver o PIN depois.</div>
+    <div class="linha">
+      <input id="uNome" placeholder="Nome (ex.: Camila)">
+      <input id="uPin" type="password" inputmode="numeric" maxlength="6" placeholder="PIN (6 números)" autocomplete="new-password">
+      <select id="uPapel"><option value="comum">Comum</option><option value="master">Master</option></select>
+      <button class="btn" onclick="criarUsuario()">Criar usuário</button>
+    </div>
+  </div>
+  <div class="tabela">
+    <table>
+      <thead><tr><th>Nome</th><th>Login</th><th>Perfil</th><th>Situação</th><th>Novo PIN</th><th></th></tr></thead>
+      <tbody id="tbUsers"></tbody>
+    </table>
+  </div>
+</section>
+
+<!-- ================= HISTÓRICO ================= -->
+<section id="aba-historico" class="oculto">
+  <div class="tabela">
+    <table>
+      <thead><tr><th>Início</th><th>Cliente</th><th>NSU</th><th>Docs</th><th>Status</th><th>Mensagem</th></tr></thead>
+      <tbody id="tbLog"></tbody>
+    </table>
+  </div>
+</section>
+
+</main>
+</div>
+<div id="toast"></div>
+
+<script>
+// =====================================================================
+// CONFIGURAÇÃO: troque pelos dados do seu projeto Supabase
+// (Project Settings > API > Project URL e anon/publishable key)
+// =====================================================================
+const SUPABASE_URL = "https://ocqxksrvywakzhbexxdp.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_aXRzLnnA3_RCDottG3Id8g_K-YbtLPP"; // chave pública (pode ficar no navegador)
+// =====================================================================
+
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+let clientes = [], certificados = [], notas = [], parar = false;
+
+const $ = (id) => document.getElementById(id);
+const fmtCnpj = (c) => (c||"").replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+const fmtData = (d) => d ? new Date(d).toLocaleString("pt-BR", {timeZone:"America/Sao_Paulo"}) : "—";
+const fmtDia = (d) => d ? new Date(d).toLocaleDateString("pt-BR", {timeZone:"America/Sao_Paulo"}) : "—";
+const fmtVal = (v) => v == null ? "—" : Number(v).toLocaleString("pt-BR", {style:"currency", currency:"BRL"});
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const digitos = (v) => String(v ?? "").replace(/\D/g, "");
+const nomeArq = (s) => String(s||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").replace(/[^\w .-]/g,"").trim().slice(0,60) || "cliente";
+
+function toast(t, ms = 4000) {
+  const el = $("toast"); el.textContent = t; el.classList.add("on");
+  clearTimeout(el._t); el._t = setTimeout(() => el.classList.remove("on"), ms);
+}
+
+// ---------------- LOGIN ----------------
+const DOMINIO_LOGIN = "captura.fag";
+const loginDe = (nome) => String(nome||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"");
+let perfil = null;
+
+async function entrar() {
+  $("lErro").textContent = "";
+  const login = loginDe($("lUser").value);
+  if (!login || !/^\d{6}$/.test($("lSenha").value)) { $("lErro").textContent = "Informe o usuário e o PIN de 6 números."; return; }
+  const { error } = await sb.auth.signInWithPassword({ email: `${login}@${DOMINIO_LOGIN}`, password: $("lSenha").value });
+  $("lSenha").value = "";
+  if (error) $("lErro").textContent = "Usuário ou PIN inválidos.";
+}
+async function sair() { await sb.auth.signOut(); }
+
+sb.auth.onAuthStateChange((_e, session) => {
+  const logado = !!session;
+  $("login").classList.toggle("oculto", logado);
+  $("app").classList.toggle("oculto", !logado);
+  $("usuario").classList.toggle("oculto", !logado);
+  if (logado) carregarPerfil(session.user);
+  else { perfil = null; iniciado = false; document.body.classList.remove("master"); }
+});
+
+// ---------------- ABAS ----------------
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => {
+  document.querySelectorAll("nav button").forEach((x) => x.classList.remove("ativo"));
+  b.classList.add("ativo");
+  document.querySelectorAll("main > section").forEach((s) => s.classList.add("oculto"));
+  $("aba-" + b.dataset.aba).classList.remove("oculto");
+  if (b.dataset.aba === "historico") carregarLog();
+  if (b.dataset.aba === "notas") carregarNotas();
+  if (b.dataset.aba === "usuarios") carregarUsuarios();
+});
+
+async function carregarPerfil(user) {
+  const { data } = await sb.from("perfis").select("*").eq("user_id", user.id).maybeSingle();
+  if (!data || !data.ativo) {
+    await sb.auth.signOut();
+    $("lErro").textContent = "Usuário sem acesso. Fale com o Master.";
+    return;
+  }
+  perfil = data;
+  document.body.classList.toggle("master", perfil.papel === "master");
+  $("emailUser").textContent = `${perfil.nome} · ${perfil.papel === "master" ? "Master" : "Comum"}`;
+  iniciar();
+}
+
+let iniciado = false;
+async function iniciar() {
+  if (iniciado) return; iniciado = true;
+  const hoje = new Date(); hoje.setMonth(hoje.getMonth() - 1);
+  $("nComp").value = hoje.toISOString().slice(0, 7);
+  await Promise.all([carregarClientes(), perfil.papel === "master" ? carregarCerts() : Promise.resolve()]);
+}
+
+// ---------------- CLIENTES ----------------
+async function carregarClientes() {
+  const { data, error } = await sb.from("clientes").select("*").order("razao_social");
+  if (error) return toast("Erro ao carregar clientes: " + error.message);
+  clientes = data;
+  renderClientes();
+  $("nCli").innerHTML = '<option value="">Todos os clientes</option>' +
+    clientes.map((c) => `<option value="${c.id}">${esc(c.razao_social)} — ${fmtCnpj(c.cnpj)}</option>`).join("");
+}
+
+function tagStatus(c) {
+  if (!c.ultimo_status) return '<span class="tag">Nunca consultado</span>';
+  const s = c.ultimo_status;
+  const cls = s === "OK" ? "ok" : s === "SEM_NOVAS" ? "" : "err";
+  const nome = { OK:"OK", SEM_NOVAS:"Sem novas", ERRO_PROCURACAO:"Sem procuração", ERRO_CERTIFICADO:"Certificado", ERRO:"Erro" }[s] || s;
+  return `<span class="tag ${cls}">${nome}</span>`;
+}
+
+function renderClientes() {
+  const q = $("fCli").value.toLowerCase(), qd = digitos(q), st = $("fStatus").value;
+  const lista = clientes.filter((c) =>
+    (!q || c.razao_social.toLowerCase().includes(q) || (qd && c.cnpj.includes(qd))) &&
+    (!st || (st === "NUNCA" ? !c.ultimo_status : st === "ERRO" ? (c.ultimo_status||"").startsWith("ERRO") : c.ultimo_status === st)));
+  $("tbClientes").innerHTML = lista.map((c) => {
+    const cert = certificados.find((x) => x.id === c.certificado_id);
+    return `<tr style="${c.ativo ? "" : "opacity:.5"}">
+      <td>${esc(c.razao_social)}</td>
+      <td>${fmtCnpj(c.cnpj)}</td>
+      <td>
+        <select onchange="mudarAcesso('${c.id}', this.value)" ${perfil?.papel === "master" ? "" : "disabled"}>
+          <option value="procuracao" ${c.tipo_acesso==="procuracao"?"selected":""}>Procuração (e-CNPJ FAG)</option>
+          <option value="certificado" ${c.tipo_acesso==="certificado"?"selected":""}>Certificado próprio${cert || perfil?.papel !== "master" ? "" : " (não enviado)"}</option>
+        </select>
+      </td>
+      <td class="num">${c.ultimo_nsu}</td>
+      <td>${fmtData(c.ultima_consulta)}</td>
+      <td>${tagStatus(c)}<div class="msg">${esc(c.ultima_mensagem || "")}</div></td>
+      <td style="white-space:nowrap">
+        <button class="btn peq" onclick="puxarUm('${c.id}', false, this)">Puxar</button>
+        <button class="btn sec peq" title="Ignora o intervalo de 1 hora" onclick="puxarUm('${c.id}', true, this)">Forçar</button>
+        <button class="btn sec peq so-master" onclick="alternarAtivo('${c.id}')">${c.ativo ? "Desativar" : "Ativar"}</button>
+      </td></tr>`;
+  }).join("") || '<tr><td colspan="7" class="msg">Nenhum cliente. Importe a planilha.</td></tr>';
+}
+
+async function mudarAcesso(id, tipo) {
+  const { error } = await sb.from("clientes").update({ tipo_acesso: tipo }).eq("id", id);
+  if (error) return toast(error.message);
+  clientes.find((c) => c.id === id).tipo_acesso = tipo; renderClientes();
+}
+async function alternarAtivo(id) {
+  const c = clientes.find((x) => x.id === id);
+  const { error } = await sb.from("clientes").update({ ativo: !c.ativo }).eq("id", id);
+  if (error) return toast(error.message);
+  c.ativo = !c.ativo; renderClientes();
+}
+
+function baixarModelo() {
+  const ws = XLSX.utils.aoa_to_sheet([
+    ["Razão Social", "CNPJ", "Acesso"],
+    ["EMPRESA EXEMPLO LTDA", "12.345.678/0001-90", "PROCURACAO"],
+    ["OUTRA EMPRESA LTDA", "98765432000110", "CERTIFICADO"],
+  ]);
+  ws["!cols"] = [{ wch: 45 }, { wch: 22 }, { wch: 16 }];
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Clientes");
+  XLSX.writeFile(wb, "modelo_clientes_captura_nfse.xlsx");
+}
+
+async function importarPlanilha(input) {
+  const arq = input.files[0]; if (!arq) return;
+  const wb = XLSX.read(await arq.arrayBuffer());
+  const linhas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: "" });
+  const pegar = (l, ...nomes) => {
+    const k = Object.keys(l).find((k) => nomes.some((n) => k.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").includes(n)));
+    return k ? l[k] : "";
+  };
+  const registros = [], invalidos = [];
+  for (const l of linhas) {
+    let cnpj = digitos(pegar(l, "cnpj"));
+    if (cnpj && cnpj.length < 14) cnpj = cnpj.padStart(14, "0"); // Excel come zeros à esquerda
+    const nome = String(pegar(l, "razao", "nome", "cliente")).trim();
+    const acesso = String(pegar(l, "acesso", "tipo")).toUpperCase().includes("CERT") ? "certificado" : "procuracao";
+    if (cnpj.length !== 14 || !nome) { if (nome || cnpj) invalidos.push(nome || cnpj); continue; }
+    registros.push({ razao_social: nome, cnpj, tipo_acesso: acesso });
+  }
+  input.value = "";
+  if (!registros.length) return toast("Nenhuma linha válida. Use as colunas Razão Social, CNPJ e Acesso.");
+  // Vincula certificado já enviado com a mesma raiz
+  for (const r of registros) {
+    const cert = certificados.find((c) => !c.is_escritorio && c.cnpj.slice(0,8) === r.cnpj.slice(0,8));
+    if (cert) { r.certificado_id = cert.id; r.tipo_acesso = "certificado"; }
+  }
+  const { error } = await sb.from("clientes").upsert(registros, { onConflict: "cnpj" });
+  if (error) return toast("Erro na importação: " + error.message);
+  toast(`${registros.length} cliente(s) importados/atualizados.` + (invalidos.length ? ` ${invalidos.length} linha(s) ignoradas por CNPJ inválido.` : ""), 7000);
+  carregarClientes();
+}
+
+// ---------------- CAPTURA ----------------
+async function chamarCaptura(id, forcar) {
+  let total = 0, r;
+  do {
+    const { data, error } = await sb.functions.invoke("nfse-captura", { body: { cliente_id: id, forcar } });
+    if (error) {
+      let msg = error.message;
+      try { msg = (await error.context.json()).erro || msg; } catch {}
+      return { ok: false, status: "ERRO", mensagem: msg, qtd: total };
+    }
+    r = data; total += r.qtd || 0; forcar = true; // continuação do mesmo cliente
+  } while (r.tem_mais && !parar);
+  return { ...r, qtd: total };
+}
+
+async function puxarUm(id, forcar, botao) {
+  botao.disabled = true; const txt = botao.textContent; botao.textContent = "...";
+  const r = await chamarCaptura(id, forcar);
+  botao.disabled = false; botao.textContent = txt;
+  toast((r.ok ? "✔ " : "✖ ") + r.mensagem, 6000);
+  await carregarClientes();
+}
+
+async function puxarTodos() {
+  const fila = clientes.filter((c) => c.ativo);
+  if (!fila.length) return toast("Nenhum cliente ativo.");
+  parar = false;
+  $("btnTodos").disabled = true; $("btnParar").classList.remove("oculto"); $("progresso").classList.remove("oculto");
+  let feitos = 0, docs = 0, erros = 0, i = 0;
+  const atualizar = (nome) => {
+    $("barra").style.width = (feitos / fila.length * 100) + "%";
+    $("progTxt").textContent = `${feitos}/${fila.length} clientes · ${docs} documentos novos · ${erros} com erro` + (nome ? ` · consultando ${nome}` : "");
+  };
+  // 3 consultas em paralelo
+  const trabalhador = async () => {
+    while (i < fila.length && !parar) {
+      const c = fila[i++]; atualizar(c.razao_social);
+      const r = await chamarCaptura(c.id, false);
+      feitos++; docs += r.qtd || 0; if (!r.ok) erros++;
+      atualizar();
+    }
+  };
+  await Promise.all([trabalhador(), trabalhador(), trabalhador()]);
+  $("btnTodos").disabled = false; $("btnParar").classList.add("oculto");
+  toast(parar ? "Captura interrompida." : `Concluído: ${docs} documento(s) novos, ${erros} cliente(s) com erro.`, 8000);
+  carregarClientes();
+}
+
+// ---------------- CERTIFICADOS ----------------
+async function carregarCerts() {
+  const { data, error } = await sb.from("certificados")
+    .select("id, apelido, cnpj, titular, validade, is_escritorio").order("is_escritorio", { ascending: false });
+  if (error) return toast(error.message);
+  certificados = data;
+  const hoje = Date.now();
+  $("tbCerts").innerHTML = data.map((c) => {
+    const dias = Math.floor((new Date(c.validade) - hoje) / 864e5);
+    const cls = dias < 0 ? "err" : dias <= 30 ? "warn" : "ok";
+    return `<tr><td>${esc(c.apelido)}</td><td>${esc(c.titular)}</td><td>${fmtCnpj(c.cnpj)}</td>
+      <td><span class="tag ${cls}">${fmtDia(c.validade)} (${dias < 0 ? "vencido" : dias + " dias"})</span></td>
+      <td>${c.is_escritorio ? '<span class="tag ok">Escritório / procurações</span>' : "Cliente"}</td></tr>`;
+  }).join("") || '<tr><td colspan="5" class="msg">Nenhum certificado enviado.</td></tr>';
+  renderClientes();
+}
+
+async function enviarCertificado() {
+  const arq = $("cArq").files[0];
+  if (!arq || !$("cSenha").value) return toast("Escolha o arquivo .pfx e informe a senha.");
+  const fd = new FormData();
+  fd.append("arquivo", arq); fd.append("senha", $("cSenha").value);
+  fd.append("apelido", $("cApelido").value); fd.append("is_escritorio", $("cEsc").checked ? "true" : "false");
+  const { data, error } = await sb.functions.invoke("nfse-certificado", { body: fd });
+  if (error) {
+    let msg = error.message; try { msg = (await error.context.json()).erro || msg; } catch {}
+    return toast("✖ " + msg, 7000);
+  }
+  $("cSenha").value = ""; $("cArq").value = ""; $("cApelido").value = ""; $("cEsc").checked = false;
+  toast(`✔ Certificado de ${data.certificado.titular} salvo.` + (data.clientes_vinculados ? ` Vinculado a ${data.clientes_vinculados} cliente(s).` : ""), 7000);
+  await carregarCerts(); await carregarClientes();
+}
+
+// ---------------- NOTAS ----------------
+async function carregarNotas() {
+  let q = sb.from("notas").select("*, clientes(razao_social, cnpj)").eq("tipo_documento", "NFSE")
+    .order("data_emissao", { ascending: false }).limit(5000);
+  if ($("nCli").value) q = q.eq("cliente_id", $("nCli").value);
+  if ($("nComp").value) q = q.eq("competencia", $("nComp").value);
+  if ($("nPapel").value) q = q.eq("papel", $("nPapel").value);
+  if (!$("nCanc").checked) q = q.eq("cancelada", false);
+  const { data, error } = await q;
+  if (error) return toast(error.message);
+  notas = data;
+  const total = data.reduce((s, n) => s + Number(n.valor_servico || 0), 0);
+  $("nResumo").textContent = `${data.length} nota(s) · valor total ${fmtVal(total)}`;
+  $("tbNotas").innerHTML = data.map((n) => `<tr>
+    <td>${esc(n.clientes?.razao_social)}</td><td>${esc(n.numero)}</td><td>${fmtDia(n.data_emissao)}</td>
+    <td>${esc(n.competencia)}</td>
+    <td>${esc(n.prestador_nome)}<div class="msg">${fmtCnpj(n.prestador_cnpj)}</div></td>
+    <td class="num">${fmtVal(n.valor_servico)}</td>
+    <td>${n.iss_retido == null ? "—" : n.iss_retido ? '<span class="tag warn">Sim</span>' : "Não"}</td>
+    <td>${n.cancelada ? '<span class="tag err">Cancelada</span>' : '<span class="tag ok">Normal</span>'}</td>
+    <td><button class="btn sec peq" onclick="baixarXml('${n.id}')">XML</button></td></tr>`).join("")
+    || '<tr><td colspan="9" class="msg">Nenhuma nota para esse filtro.</td></tr>';
+}
+
+async function baixarXml(id) {
+  const n = notas.find((x) => x.id === id);
+  const { data, error } = await sb.storage.from("xml-nfse").download(n.storage_path);
+  if (error) return toast(error.message);
+  const a = document.createElement("a"); a.href = URL.createObjectURL(data);
+  a.download = n.chave_acesso + ".xml"; a.click(); URL.revokeObjectURL(a.href);
+}
+
+async function baixarZip() {
+  if (!notas.length) return toast("Filtre as notas primeiro.");
+  const zip = new JSZip(); let feitos = 0;
+  toast(`Montando ZIP com ${notas.length} XML(s)...`, 60000);
+  // Inclui também os eventos (cancelamentos) das notas filtradas
+  const chaves = notas.map((n) => n.chave_acesso);
+  let eventos = [];
+  for (let i = 0; i < chaves.length; i += 200) {
+    const { data } = await sb.from("notas").select("*, clientes(razao_social, cnpj)")
+      .eq("tipo_documento", "EVENTO").in("chave_acesso", chaves.slice(i, i + 200));
+    eventos = eventos.concat(data || []);
+  }
+  const todos = [...notas, ...eventos];
+  for (let i = 0; i < todos.length; i += 10) {
+    await Promise.all(todos.slice(i, i + 10).map(async (n) => {
+      const { data } = await sb.storage.from("xml-nfse").download(n.storage_path);
+      if (!data) return;
+      const pastaCli = `${nomeArq(n.clientes?.razao_social)} ${n.clientes?.cnpj}`;
+      const sub = n.tipo_documento === "EVENTO" ? "eventos/" : "";
+      const nomeXml = n.storage_path.split("/").pop();
+      zip.file(`${pastaCli}/${n.competencia}/${sub}${nomeXml}`, data);
+      feitos++;
+    }));
+  }
+  const blob = await zip.generateAsync({ type: "blob" });
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+  a.download = `NFSe_${$("nPapel").value || "todas"}_${$("nComp").value || "todas"}.zip`; a.click();
+  toast(`✔ ZIP com ${feitos} arquivo(s) pronto.`);
+}
+
+function exportarLista() {
+  if (!notas.length) return toast("Filtre as notas primeiro.");
+  const linhas = notas.map((n) => ({
+    "Cliente": n.clientes?.razao_social, "CNPJ Cliente": fmtCnpj(n.clientes?.cnpj), "Papel": n.papel,
+    "Número": n.numero, "Emissão": fmtDia(n.data_emissao), "Competência": n.competencia,
+    "Prestador": n.prestador_nome, "CNPJ Prestador": fmtCnpj(n.prestador_cnpj), "Município": n.municipio,
+    "Valor Serviço": Number(n.valor_servico || 0), "Valor Líquido": Number(n.valor_liquido || 0),
+    "ISS Retido": n.iss_retido == null ? "" : n.iss_retido ? "Sim" : "Não",
+    "Cancelada": n.cancelada ? "Sim" : "Não", "Chave de Acesso": n.chave_acesso,
+  }));
+  const ws = XLSX.utils.json_to_sheet(linhas);
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "NFS-e");
+  XLSX.writeFile(wb, `NFSe_${$("nComp").value || "todas"}.xlsx`);
+}
+
+// ---------------- USUÁRIOS ----------------
+async function chamarUsuarios(body) {
+  const { data, error } = await sb.functions.invoke("nfse-usuarios", { body });
+  if (error) { let m = error.message; try { m = (await error.context.json()).erro || m; } catch {} toast("✖ " + m, 6000); return false; }
+  toast("✔ " + data.mensagem, 6000); return true;
+}
+async function carregarUsuarios() {
+  const { data, error } = await sb.from("perfis").select("*").order("nome");
+  if (error) return toast(error.message);
+  $("tbUsers").innerHTML = data.map((u) => `<tr style="${u.ativo ? "" : "opacity:.5"}">
+    <td>${esc(u.nome)}</td><td><code>${esc(u.login)}</code></td>
+    <td>${u.papel === "master" ? '<span class="tag ok">Master</span>' : '<span class="tag">Comum</span>'}</td>
+    <td>${u.ativo ? "Ativo" : '<span class="tag err">Desativado</span>'}</td>
+    <td><input type="password" inputmode="numeric" maxlength="6" placeholder="6 números" id="pin-${u.user_id}" autocomplete="new-password" style="width:110px">
+        <button class="btn sec peq" onclick="redefinirPin('${u.user_id}')">Salvar</button></td>
+    <td style="white-space:nowrap">${u.user_id === perfil.user_id ? '<span class="msg">você</span>' : `
+      <button class="btn sec peq" onclick="mudarUsuario('${u.user_id}', {acao:'papel', papel:'${u.papel === "master" ? "comum" : "master"}'})">${u.papel === "master" ? "Tornar Comum" : "Tornar Master"}</button>
+      <button class="btn sec peq" onclick="mudarUsuario('${u.user_id}', {acao:'ativar', ativo:${!u.ativo}})">${u.ativo ? "Desativar" : "Ativar"}</button>`}</td>
+  </tr>`).join("");
+}
+async function criarUsuario() {
+  const ok = await chamarUsuarios({ acao: "criar", nome: $("uNome").value, pin: $("uPin").value, papel: $("uPapel").value });
+  $("uPin").value = "";
+  if (ok) { $("uNome").value = ""; carregarUsuarios(); }
+}
+async function redefinirPin(id) {
+  const campo = $("pin-" + id);
+  await chamarUsuarios({ acao: "redefinir_pin", user_id: id, pin: campo.value });
+  campo.value = "";
+}
+async function mudarUsuario(id, body) {
+  if (await chamarUsuarios({ ...body, user_id: id })) carregarUsuarios();
+}
+
+// ---------------- HISTÓRICO ----------------
+async function carregarLog() {
+  const { data, error } = await sb.from("capturas_log").select("*, clientes(razao_social)")
+    .order("inicio", { ascending: false }).limit(200);
+  if (error) return toast(error.message);
+  $("tbLog").innerHTML = data.map((l) => `<tr><td>${fmtData(l.inicio)}</td><td>${esc(l.clientes?.razao_social)}</td>
+    <td>${l.nsu_inicial ?? ""} → ${l.nsu_final ?? ""}</td><td class="num">${l.qtd_docs ?? 0}</td>
+    <td>${tagStatus({ ultimo_status: l.status })}</td><td class="msg">${esc(l.mensagem)}</td></tr>`).join("");
+}
+</script>
+</body>
+</html>
