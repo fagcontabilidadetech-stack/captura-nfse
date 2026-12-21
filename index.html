@@ -73,6 +73,10 @@
   .cod.declarar{background:#fbe7e5;color:#b42318;border:1px solid #f3b8b1}
   .cod.dispensado{background:#e3f4ea;color:#14713c;border:1px solid #b7e1c6}
   .cod.semref{background:#eef1f4;color:var(--mut);border:1px dashed #c5ccd4}
+  .cod.revisar{border-style:dashed;border-width:2px}
+  .cod.revisar::after{content:" ?";font-weight:800}
+  .ret{display:inline-block;margin:1px 2px;padding:0 6px;border-radius:4px;font-size:11px;border:1px solid var(--bd);color:var(--mut);white-space:nowrap}
+  .ret.sim{background:#fff4e5;color:#8a4b00;border-color:#f3d19e;font-weight:600}
   .reg{display:inline-block;margin-left:6px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:700;vertical-align:1px}
   .reg.sn{background:#e8f0fb;color:#1f4e79;border:1px solid #c3d6ee}
   .reg.n{background:#f4ecfb;color:#5b2a86;border:1px solid #dcc8ee}
@@ -235,12 +239,15 @@
   <div class="card">
     <div class="aviso">Base de classificação da REINF por item da LC 116 (os 4 primeiros dígitos do código de tributação nacional).
       Toda nota nova usa esta base para ficar <b style="color:#b42318">vermelha</b> (declarar) ou <b style="color:#14713c">verde</b> (dispensada).
-      Os itens que aparecem nas notas e ainda não foram classificados ficam no topo, em amarelo: é só escolher uma das opções.</div>
+      Os itens que aparecem nas notas e ainda não foram classificados ficam no topo, em amarelo: é só escolher uma das opções.
+      Itens com contorno tracejado e "?" foram pré-classificados pela planilha de validação das retenções (IRRF ou CSRF = declarar) e aguardam sua confirmação.</div>
     <div class="linha">
       <input id="rBusca" placeholder="Buscar item, descrição, natureza ou observação" oninput="renderReinf()" style="min-width:300px">
       <select id="rFiltro" onchange="renderReinf()">
         <option value="">Todos os itens</option>
         <option value="pendente">Sem classificação</option>
+        <option value="revisar">A revisar (pré-classificados)</option>
+        <option value="divergente">Divergem da planilha de validação</option>
         <option value="declarar">A declarar</option>
         <option value="dispensado">Dispensados</option>
       </select>
@@ -255,7 +262,7 @@
   </div>
   <div class="tabela">
     <table>
-      <thead><tr><th>Item</th><th>Descrição (das notas)</th><th>Notas</th><th>Situação</th><th>Natureza REINF</th><th>Observação</th><th>Atualizado</th><th></th></tr></thead>
+      <thead><tr><th>Item</th><th>Descrição</th><th>Notas</th><th>Situação</th><th>Retenções (referência)</th><th>Natureza REINF</th><th>Observação</th><th>Atualizado</th><th></th></tr></thead>
       <tbody id="tbReinf"></tbody>
     </table>
   </div>
@@ -721,7 +728,7 @@ async function carregarNotas() {
   $("tbNotas").innerHTML = notas.map((n) => `<tr>
     <td>${esc(n.clientes?.razao_social)}</td><td>${TIPOS[n.papel] || n.papel}</td><td>${esc(n.numero)}</td>
     <td>${fmtDia((n.data_competencia || "") + "T12:00")}</td>
-    <td title="${esc(dicaReinf(n))}">${n.cod_trib_nacional ? `<span class="cod ${situacaoReinf(n.cod_trib_nacional)}">${fmtCodTrib(n.cod_trib_nacional)}</span><div class="msg desc-trib">${esc(n.desc_trib_nacional || "")}</div>` : "—"}</td>
+    <td title="${esc(dicaReinf(n))}">${n.cod_trib_nacional ? `<span class="cod ${situacaoReinf(n.cod_trib_nacional)}${reinf[itemLc(n.cod_trib_nacional)]?.revisar ? " revisar" : ""}">${fmtCodTrib(n.cod_trib_nacional)}</span><div class="msg desc-trib">${esc(n.desc_trib_nacional || "")}</div>` : "—"}</td>
     <td>${esc(n.prestador_nome)}${tagRegime(n.op_simples)}<div class="msg">${fmtCnpj(n.papel === "prestador" ? n.tomador_cnpj : n.prestador_cnpj)}</div></td>
     <td class="num">${fmtVal(n.valor_servico)}</td>
     <td>${n.iss_retido == null ? "—" : n.iss_retido ? '<span class="tag warn">Sim</span>' : "Não"}</td>
@@ -864,7 +871,9 @@ function dicaReinf(n) {
   if (!n.cod_trib_nacional) return "";
   const it = itemLc(n.cod_trib_nacional), r = reinf[it];
   const partes = [r ? (r.situacao === "declarar" ? "DECLARAR na REINF" : "DISPENSADO da REINF") : "Item fora da tabela REINF", "item " + it];
+  if (r?.revisar) partes.push("pré-classificado pela planilha de validação, a revisar");
   if (r?.codigo_reinf) partes.push("natureza " + r.codigo_reinf);
+  if (r?.ref_irrf) partes.push(`IRRF ${r.ref_irrf} · CSRF ${r.ref_csrf} · INSS ${r.ref_inss}`);
   if (r?.observacao) partes.push(r.observacao);
   if (n.desc_trib_nacional) partes.push(n.desc_trib_nacional);
   return partes.join(" · ");
@@ -926,30 +935,40 @@ function renderReinf() {
     item: it, r: reinf[it], v: itensNotas[it], sit: reinf[it]?.situacao || "pendente",
   }));
   const pend = itens.filter((x) => x.sit === "pendente");
+  const ehDiv = (x) => x.r && !x.r.revisar && x.r.ref_sugestao && x.r.ref_sugestao !== x.r.situacao;
+  const nRev = itens.filter((x) => x.r?.revisar).length, nDiv = itens.filter(ehDiv).length;
   $("rResumo").textContent = `${itens.length - pend.length} itens classificados (${itens.filter((x) => x.sit === "declarar").length} a declarar, ` +
     `${itens.filter((x) => x.sit === "dispensado").length} dispensados) · ${pend.length} item(ns) das notas sem classificação ` +
-    `(${pend.reduce((s, x) => s + (x.v?.qtd_notas || 0), 0)} notas em cinza)`;
-  const lista = itens.filter((x) => (!f || x.sit === f) && (!q || [x.item, x.v?.descricao, x.r?.codigo_reinf, x.r?.observacao, x.r?.natureza]
+    `(${pend.reduce((s, x) => s + (x.v?.qtd_notas || 0), 0)} notas em cinza) · ${nRev} a revisar · ${nDiv} divergem da planilha de validação`;
+  const passa = (x) => !f || (f === "revisar" ? x.r?.revisar : f === "divergente" ? ehDiv(x) : x.sit === f);
+  const ordem = (x) => x.sit === "pendente" ? 0 : (x.r?.revisar && x.v) ? 1 : ehDiv(x) ? 2 : x.r?.revisar ? 4 : 3;
+  const lista = itens.filter((x) => passa(x) && (!q || [x.item, x.v?.descricao, x.r?.ref_descricao, x.r?.codigo_reinf, x.r?.observacao, x.r?.natureza, x.r?.ref_naturezas]
     .some((t) => String(t || "").toLowerCase().includes(q))))
-    .sort((a, b) => (a.sit === "pendente" ? 0 : 1) - (b.sit === "pendente" ? 0 : 1) || a.item.localeCompare(b.item));
-  $("tbReinf").innerHTML = lista.map(({ item, r, v, sit }) => `<tr style="${sit === "pendente" ? "background:#fff8e6" : ""}">
-    <td><span class="cod ${sit === "pendente" ? "semref" : sit}">${item}</span></td>
-    <td class="msg" style="max-width:320px">${esc(v?.descricao || "—")}</td>
+    .sort((a, b) => ordem(a) - ordem(b) || a.item.localeCompare(b.item));
+  const ret = (rot, t) => { const sim = String(t || "").startsWith("Sim");
+    return `<span class="ret ${sim ? "sim" : ""}">${rot} ${sim ? esc(String(t).replace(/^Sim\s*/, "")) || "sim" : "—"}</span>`; };
+  $("tbReinf").innerHTML = lista.map(({ item, r, v, sit }) => `<tr style="${sit === "pendente" ? "background:#fff8e6" : r?.revisar ? "background:#f7f9fc" : ""}">
+    <td><span class="cod ${sit === "pendente" ? "semref" : sit}${r?.revisar ? " revisar" : ""}">${item}</span></td>
+    <td class="msg" style="max-width:300px">${esc(v?.descricao || r?.ref_descricao || "—")}</td>
     <td class="num">${v?.qtd_notas || 0}</td>
     <td>${sit === "pendente"
       ? `<button class="btn peq" style="background:#14713c;border-color:#14713c" onclick="salvarReinf('${item}', {situacao:'dispensado'})">Dispensado</button>
          <button class="btn peq" style="background:#b42318;border-color:#b42318" onclick="salvarReinf('${item}', {situacao:'declarar'})">Declarar</button>`
       : `<select onchange="salvarReinf('${item}', {situacao:this.value})">
            <option value="declarar" ${sit === "declarar" ? "selected" : ""}>Declarar</option>
-           <option value="dispensado" ${sit === "dispensado" ? "selected" : ""}>Dispensado</option></select>`}</td>
-    <td>${r ? `<input value="${esc(r.codigo_reinf || "")}" placeholder="ex.: 15044" style="width:130px" onchange="salvarReinf('${item}', {codigo_reinf:this.value.trim()||null})">` : ""}</td>
+           <option value="dispensado" ${sit === "dispensado" ? "selected" : ""}>Dispensado</option></select>
+         ${r?.revisar ? `<button class="btn peq" style="margin-left:4px" title="Confirmar a pré-classificação" onclick="salvarReinf('${item}', {revisar:false})">Confirmar</button>` : ""}
+         ${r && !r.revisar && r.ref_sugestao && r.ref_sugestao !== r.situacao ? `<div class="tag warn" style="margin-top:4px" title="A planilha de validação das retenções sugere ${r.ref_sugestao}">⚠ validação sugere ${r.ref_sugestao === "declarar" ? "declarar" : "dispensar"}</div>` : ""}`}</td>
+    <td title="${esc([r?.ref_base_legal, r?.ref_naturezas && "Naturezas: " + r.ref_naturezas].filter(Boolean).join("\n"))}">${r?.ref_irrf ? ret("IRRF", r.ref_irrf) + ret("CSRF", r.ref_csrf) + ret("INSS", r.ref_inss) : '<span class="msg">—</span>'}</td>
+    <td>${r ? `<input value="${esc(r.codigo_reinf || "")}" placeholder="${esc((r.ref_naturezas || "ex.: 15044").split(" | ").slice(0, 2).join(" / "))}" style="width:130px" onchange="salvarReinf('${item}', {codigo_reinf:this.value.trim()||null})">` : ""}</td>
     <td>${r ? `<input value="${esc(r.observacao || "")}" placeholder="Anotação" style="min-width:220px" onchange="salvarReinf('${item}', {observacao:this.value.trim()||null})">` : ""}</td>
     <td class="msg">${r ? `${fmtDia(r.atualizado_em)}${r.atualizado_por ? " · " + esc(r.atualizado_por) : ""}` : ""}</td>
     <td>${r ? `<button class="btn sec peq" title="Tirar da base (volta a ficar cinza)" onclick="excluirReinf('${item}')">Remover</button>` : ""}</td>
-  </tr>`).join("") || '<tr><td colspan="8" class="msg">Nada encontrado.</td></tr>';
+  </tr>`).join("") || '<tr><td colspan="9" class="msg">Nada encontrado.</td></tr>';
 }
 async function salvarReinf(item, campos) {
   const atual = reinf[item];
+  if (campos.situacao) campos.revisar = false; // escolher a situação confirma o item
   const reg = { item, situacao: campos.situacao || atual?.situacao || "dispensado", ...campos,
     atualizado_por: perfil.nome, atualizado_em: new Date().toISOString() };
   const { error } = await sb.from("reinf_codigos").upsert(reg, { onConflict: "item" });
